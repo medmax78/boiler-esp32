@@ -1,0 +1,1270 @@
+#include <stdint.h>
+#include <stddef.h>
+#include <string.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <math.h>
+#include <max6675.h>
+#include "TuyaIoT.h"
+#include <Log.h>
+
+// Для отключения спама драйвера GPIO ("I (...) gpio: GPIO[4]| InputEn...") от 1-Wire
+#if defined(__has_include)
+#if __has_include("esp_log.h")
+#include "esp_log.h"
+#define BOILER_HAS_ESP_LOG 1
+#endif
+#endif
+
+#if defined(__has_include)
+#if __has_include("tal_kv.h")
+#include "tal_kv.h"
+#define BOILER_HAS_KV 1
+#endif
+#endif
+
+// ==========================================
+// 1. НАСТРОЙКИ TUYA (TuyaIoT, штатное сопряжение)
+// ==========================================
+// Wi-Fi вводится в приложении Tuya/Smart Life при сопряжении, в коде его нет.
+#define BTN_LONGPRESS_MS  3000UL        // Долгое нажатие кнопки = сброс привязки Tuya
+
+#define TUYA_PRODUCT_ID   "snvsg2uufkfzlpxs"
+#define TUYA_DEVICE_UUID  "YOUR_DEVICE_UUID"
+#define TUYA_DEVICE_AUTH  "YOUR_DEVICE_AUTH_KEY"
+#ifndef PROJECT_VERSION
+#define PROJECT_VERSION "1.0.0"
+#endif
+
+// ==========================================
+// 2. ПИНЫ ПОДКЛЮЧЕНИЯ
+// ==========================================
+#define ONE_WIRE_BUS      4   // Датчики DS18B20 (подача и обратка)
+#define PUMP_RELAY_PIN    25  // Твердотельное реле насоса (SSR)
+#define DIMMER_PWM_PIN    26  // Диммер вентилятора (PWM / Gate)
+#define DIMMER_ZC_PIN     27  // Диммер вентилятора (Zero-Cross)
+#define BUZZER_PIN        13  // Аварийный зуммер
+// Кнопка сброса привязки: между пином и GND, внутренняя подтяжка к 3,3 В включена.
+// Нельзя GPIO34..39 (нет внутренней подтяжки). Если пин читается как LOW без нажатия,
+// выберите другой, например 32 или 33.
+#ifndef PAIR_BTN_PIN
+#define PAIR_BTN_PIN      14
+#endif
+static_assert(PAIR_BTN_PIN < 34 || PAIR_BTN_PIN > 39,
+              "PAIR_BTN_PIN: GPIO34..39 have no internal pull-up, choose another pin");
+
+// Термопара дымовых газов MAX6675
+#define MAX6675_SO        19
+#define MAX6675_CS        5
+#define MAX6675_SCK       18
+
+// ==========================================
+// 3. ТОЧКИ ДАННЫХ TUYA (CUSTOM FUNCTIONS 101-109)
+// ==========================================
+#define DPID_POWER        101 // Bool (Send and Report) - Работа наддува
+#define DPID_TARGET_TEMP  102 // Value (Send and Report) - Целевая подача
+#define DPID_PUMP_TEMP    103 // Value (Send and Report) - Старт насоса
+#define DPID_TEMP_SUPPLY  104 // Value (Report Only) - Температура подачи
+#define DPID_TEMP_RETURN  105 // Value (Report Only) - Температура обратки
+#define DPID_TEMP_FLUE    106 // Value (Report Only) - Температура дыма
+#define DPID_FAN_POWER    107 // Value (Report Only) - Обороты вентилятора (%)
+#define DPID_PUMP_STATE   108 // Bool (Report Only) - Статус насоса
+#define DPID_ALARM        109 // Bool (Report Only) - Авария перегрева
+#define DPID_ALARM_HYST   110 // Value (Send and Report) - Гистерезис аварии, °C (сброс при T <= 88 - гистерезис)
+#define DPID_FAULT_SUPPLY 111 // Bool (Report Only) - Неисправность датчика подачи (обрыв/CRC/нет датчика)
+#define DPID_FAULT_RETURN 112 // Bool (Report Only) - Неисправность датчика обратки
+#define DPID_FAULT_FLUE   113 // Bool (Report Only) - Неисправность термопары дымовых газов
+#define DPID_FAULT_ZC     114 // Bool (Report Only) - Нет сигнала Zero-Cross (вентилятор заблокирован)
+
+// ==========================================
+// 4. ВСТРОЕННЫЙ ДРАЙВЕР DS18B20 (1-WIRE + CRC-8)
+// ==========================================
+static uint8_t ROM_SUPPLY[8] = {0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
+static uint8_t ROM_RETURN[8] = {0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
+
+static bool hasSupplyRom = false;
+static bool hasReturnRom = false;
+
+static inline void owDelayUs(uint32_t us) {
+  delayMicroseconds(us);
+}
+
+static inline void owDriveLow(uint8_t pin) {
+  pinMode(pin, OUTPUT);
+  digitalWrite(pin, LOW);
+}
+
+static inline void owReleaseHigh(uint8_t pin) {
+  pinMode(pin, INPUT_PULLUP);
+}
+
+static inline uint8_t owReadPin(uint8_t pin) {
+  return (digitalRead(pin) != 0) ? 1U : 0U;
+}
+
+bool owReset(uint8_t pin) {
+  owReleaseHigh(pin);
+  owDelayUs(5);
+
+  owDriveLow(pin);
+  owDelayUs(480);
+
+  owReleaseHigh(pin);
+  owDelayUs(70);
+
+  uint8_t presence = (owReadPin(pin) == 0U);
+  owDelayUs(410);
+  return presence;
+}
+
+void owWriteBit(uint8_t pin, uint8_t bitVal) {
+  if (bitVal) {
+    owDriveLow(pin);
+    owDelayUs(6);
+    owReleaseHigh(pin);
+    owDelayUs(64);
+  } else {
+    owDriveLow(pin);
+    owDelayUs(60);
+    owReleaseHigh(pin);
+    owDelayUs(10);
+  }
+}
+
+uint8_t owReadBit(uint8_t pin) {
+  uint8_t r = 0U;
+  owDriveLow(pin);
+  owDelayUs(6);
+  owReleaseHigh(pin);
+  owDelayUs(9);
+  r = owReadPin(pin);
+  owDelayUs(55);
+  return r;
+}
+
+void owWriteByte(uint8_t pin, uint8_t data) {
+  for (uint8_t i = 0U; i < 8U; i++) {
+    owWriteBit(pin, (data >> i) & 0x01U);
+  }
+}
+
+uint8_t owReadByte(uint8_t pin) {
+  uint8_t data = 0U;
+  for (uint8_t i = 0U; i < 8U; i++) {
+    if (owReadBit(pin)) {
+      data |= (uint8_t)(1U << i);
+    }
+  }
+  return data;
+}
+
+uint8_t owCrc8(const uint8_t* addr, uint8_t len) {
+  uint8_t crc = 0U;
+  for (uint8_t i = 0U; i < len; i++) {
+    uint8_t inbyte = addr[i];
+    for (uint8_t j = 0U; j < 8U; j++) {
+      uint8_t mix = (crc ^ inbyte) & 0x01U;
+      crc >>= 1;
+      if (mix) {
+        crc ^= 0x8CU;
+      }
+      inbyte >>= 1;
+    }
+  }
+  return crc;
+}
+
+bool isRomNonZero(const uint8_t rom[8]) {
+  for (uint8_t i = 0U; i < 8U; i++) {
+    if (rom[i] != 0x00U) return true;
+  }
+  return false;
+}
+
+void printRomAddress(const char* tag, const uint8_t rom[8]) {
+  char buf[96];
+  snprintf(buf, sizeof(buf),
+           "[1W] %s ROM: %02X:%02X:%02X:%02X:%02X:%02X:%02X:%02X\n",
+           tag, rom[0], rom[1], rom[2], rom[3], rom[4], rom[5], rom[6], rom[7]);
+  Serial.print(buf);
+  snprintf(buf, sizeof(buf),
+           "[1W]   для кода: {0x%02X, 0x%02X, 0x%02X, 0x%02X, 0x%02X, 0x%02X, 0x%02X, 0x%02X}\n",
+           rom[0], rom[1], rom[2], rom[3], rom[4], rom[5], rom[6], rom[7]);
+  Serial.print(buf);
+}
+
+uint8_t ds18b20ScanRom(uint8_t pin, uint8_t romList[][8], uint8_t maxDevices) {
+  uint8_t lastDiscrepancy = 0U;
+  uint8_t lastFamilyDiscrepancy = 0U;
+  bool lastDeviceFlag = false;
+  uint8_t romNo[8] = {0};
+  uint8_t found = 0U;
+
+  while (!lastDeviceFlag && found < maxDevices) {
+    if (!owReset(pin)) break;
+
+    uint8_t idBitNumber = 1U;
+    uint8_t lastZero = 0U;
+    uint8_t romByteNumber = 0U;
+    uint8_t romByteMask = 1U;
+    bool searchResult = false;
+
+    owWriteByte(pin, 0xF0U);
+
+    do {
+      uint8_t idBit = owReadBit(pin);
+      uint8_t cmpIdBit = owReadBit(pin);
+
+      if (idBit == 1U && cmpIdBit == 1U) {
+        break;
+      }
+
+      uint8_t searchDirection = 0U;
+      if (idBit != cmpIdBit) {
+        searchDirection = idBit;
+      } else {
+        if (idBitNumber < lastDiscrepancy) {
+          searchDirection = ((romNo[romByteNumber] & romByteMask) > 0U) ? 1U : 0U;
+        } else {
+          searchDirection = (idBitNumber == lastDiscrepancy) ? 1U : 0U;
+        }
+
+        if (searchDirection == 0U) {
+          lastZero = idBitNumber;
+          if (lastZero < 9U) {
+            lastFamilyDiscrepancy = lastZero;
+          }
+        }
+      }
+
+      if (searchDirection == 1U) {
+        romNo[romByteNumber] |= romByteMask;
+      } else {
+        romNo[romByteNumber] &= (uint8_t)(~romByteMask);
+      }
+
+      owWriteBit(pin, searchDirection);
+
+      idBitNumber++;
+      romByteMask <<= 1;
+      if (romByteMask == 0U) {
+        romByteNumber++;
+        romByteMask = 1U;
+      }
+    } while (romByteNumber < 8U);
+
+    if (idBitNumber >= 65U) {
+      lastDiscrepancy = lastZero;
+      if (lastDiscrepancy == 0U) {
+        lastDeviceFlag = true;
+      }
+      searchResult = true;
+    }
+
+    if (!searchResult || romNo[0] == 0U) {
+      lastDiscrepancy = 0U;
+      lastDeviceFlag = false;
+      lastFamilyDiscrepancy = 0U;
+      break;
+    }
+
+    if (owCrc8(romNo, 7U) == romNo[7] && romNo[0] == 0x28U) {
+      for (uint8_t i = 0U; i < 8U; i++) {
+        romList[found][i] = romNo[i];
+      }
+      found++;
+    }
+  }
+
+  return found;
+}
+
+bool ds18b20StartConversionAll(uint8_t pin) {
+  if (!owReset(pin)) return false;
+  owWriteByte(pin, 0xCCU);
+  owWriteByte(pin, 0x44U);
+  owReleaseHigh(pin);
+  return true;
+}
+
+bool ds18b20ReadTempByRom(uint8_t pin, const uint8_t rom[8], float* outTempC) {
+  if (!outTempC || !rom) return false;
+  if (owCrc8(rom, 7U) != rom[7]) return false;
+
+  if (!owReset(pin)) return false;
+  owWriteByte(pin, 0x55U);
+  for (uint8_t i = 0U; i < 8U; i++) {
+    owWriteByte(pin, rom[i]);
+  }
+  owWriteByte(pin, 0xBEU);
+
+  uint8_t scratchpad[9] = {0};
+  for (uint8_t i = 0U; i < 9U; i++) {
+    scratchpad[i] = owReadByte(pin);
+  }
+
+  if (owCrc8(scratchpad, 8U) != scratchpad[8]) {
+    return false;
+  }
+
+  int16_t raw = (int16_t)(((uint16_t)scratchpad[1] << 8) | scratchpad[0]);
+  float tempC = (float)raw / 16.0f;
+
+  if (tempC < -55.0f || tempC > 125.0f) {
+    return false;
+  }
+
+  *outTempC = tempC;
+  return true;
+}
+
+void initDs18b20Sensors() {
+  uint8_t scanned[4][8] = {{0}};
+  uint8_t count = ds18b20ScanRom(ONE_WIRE_BUS, scanned, 4U);
+
+  char buf[96];
+  snprintf(buf, sizeof(buf), "[1W] Найдено DS18B20 с валидным CRC: %u\n", (unsigned int)count);
+  Serial.print(buf);
+
+  for (uint8_t i = 0U; i < count; i++) {
+    char label[16];
+    snprintf(label, sizeof(label), "DEV#%u", (unsigned int)i);
+    printRomAddress(label, scanned[i]);
+  }
+
+  if (isRomNonZero(ROM_SUPPLY) && owCrc8(ROM_SUPPLY, 7U) == ROM_SUPPLY[7]) {
+    hasSupplyRom = true;
+  } else if (count >= 1U) {
+    memcpy(ROM_SUPPLY, scanned[0], 8U);
+    hasSupplyRom = true;
+  }
+
+  if (isRomNonZero(ROM_RETURN) && owCrc8(ROM_RETURN, 7U) == ROM_RETURN[7]) {
+    hasReturnRom = true;
+  } else if (count >= 2U) {
+    memcpy(ROM_RETURN, scanned[1], 8U);
+    hasReturnRom = true;
+  }
+
+  if (hasSupplyRom) printRomAddress("ПОДАЧА", ROM_SUPPLY);
+  if (hasReturnRom) printRomAddress("ОБРАТКА", ROM_RETURN);
+
+  ds18b20StartConversionAll(ONE_WIRE_BUS);
+}
+
+// ==========================================
+// 5. УПРАВЛЕНИЕ СИМИСТОРОМ (50 Гц)
+// ==========================================
+volatile int dimTargetPower = 0;
+volatile bool dimEnabled = false;
+volatile uint32_t lastZeroCrossMs = 0;
+volatile uint32_t fireAtMicros = 0;
+volatile bool pulseArmed = false;
+
+void onZeroCross() {
+  uint32_t nowUs = micros();
+  lastZeroCrossMs = millis();
+
+  if (!dimEnabled || dimTargetPower <= 0) {
+    digitalWrite(DIMMER_PWM_PIN, LOW);
+    pulseArmed = false;
+    return;
+  }
+  if (dimTargetPower >= 98) {
+    digitalWrite(DIMMER_PWM_PIN, HIGH);
+    pulseArmed = false;
+    return;
+  }
+
+  uint32_t delayUs = (uint32_t)map(dimTargetPower, 1, 97, 8500, 500);
+  fireAtMicros = nowUs + delayUs;
+  pulseArmed = true;
+}
+
+void serviceDimmerPulse() {
+  if (!pulseArmed) return;
+
+  uint32_t nowUs = micros();
+  if ((int32_t)(nowUs - fireAtMicros) >= 0) {
+    pulseArmed = false;
+    if (dimEnabled && dimTargetPower > 0 && dimTargetPower < 98) {
+      digitalWrite(DIMMER_PWM_PIN, HIGH);
+      delayMicroseconds(15);
+      digitalWrite(DIMMER_PWM_PIN, LOW);
+    }
+  }
+}
+
+void setFanDimmer(bool state, int power) {
+  dimEnabled = state;
+  dimTargetPower = constrain(power, 0, 100);
+  if (!state || dimTargetPower == 0) {
+    pulseArmed = false;
+    digitalWrite(DIMMER_PWM_PIN, LOW);
+  }
+}
+
+// ==========================================
+// 6. ОБЪЕКТЫ И ПЕРЕМЕННЫЕ КОТЛА
+// ==========================================
+MAX6675 thermocouple(MAX6675_SCK, MAX6675_CS, MAX6675_SO);
+
+struct BoilerSettings {
+  bool boilerEnabled;
+  int targetTemp;
+  int pumpStartTemp;
+  int alarmHysteresis;
+};
+
+BoilerSettings settings = {
+  .boilerEnabled = true,
+  .targetTemp    = 65,
+  .pumpStartTemp = 45,
+  .alarmHysteresis = 8
+};
+
+const float maxAlarmTemp = 88.0f;
+const int minFanPower    = 25;
+const int maxFanPower    = 100;
+
+float tempSupply      = 20.0f;
+float tempReturn      = 20.0f;
+float tempFlue        = 20.0f;
+int currentFanPower   = 0;
+bool pumpState        = false;
+bool alarmActive      = false;
+bool overheatLatched  = false;   // авария перегрева удерживается до остывания
+bool testAlarmForced  = false;
+bool supplySensorOk   = false;
+bool returnSensorOk   = false;
+bool flueSensorOk     = false;
+bool tuyaInitialized  = false;
+bool verboseDebug     = true;
+
+unsigned long lastLogicTime      = 0;
+unsigned long lastTelemetryTime  = 0;
+unsigned long lastPurgeTime      = 0;
+unsigned long lastBuzzerToggleMs = 0;
+unsigned long conversionStartMs  = 0;
+bool conversionPending           = false;
+bool isPurging                   = false;
+
+char serialCmdBuf[96];
+size_t serialCmdPos = 0;
+
+// ------------------------------------------
+// Неисправности датчиков (каждая = отдельный DP) и остановка котла
+// ------------------------------------------
+#define SENS_SUPPLY   0
+#define SENS_RETURN   1
+#define SENS_FLUE     2
+#define SENS_COUNT    3
+
+#define SENSOR_FAULT_TIMEOUT_MS  3000UL  // нет удачного чтения дольше этого времени = неисправность
+#define SENSOR_RECOVER_READS     3       // столько удачных чтений подряд снимают неисправность
+
+// 1 = при неисправности этого датчика котёл останавливается (вентилятор выключается,
+// насос включается, звучит зуммер), 0 = только сообщение в Tuya.
+// Датчик подачи защищает от перегрева, поэтому останавливает котёл всегда.
+#define STOP_ON_RETURN_FAULT  1
+#define STOP_ON_FLUE_FAULT    1
+
+static unsigned long sensLastGoodMs[SENS_COUNT] = {0, 0, 0};
+static uint8_t sensGoodStreak[SENS_COUNT] = {0, 0, 0};
+static const char* const SENS_NAMES[SENS_COUNT] = {"подачи", "обратки", "дымовых газов"};
+bool sensFault[SENS_COUNT] = {false, false, false};
+bool faultsChanged = false;   // true = нужно сразу отправить состояние в Tuya
+
+void sensorReportOk(int idx, bool ok) {
+  if (idx < 0 || idx >= SENS_COUNT) return;
+
+  if (ok) {
+    sensLastGoodMs[idx] = millis();
+    if (sensGoodStreak[idx] < 255) sensGoodStreak[idx]++;
+    if (sensFault[idx] && sensGoodStreak[idx] >= SENSOR_RECOVER_READS) {
+      sensFault[idx] = false;
+      faultsChanged = true;
+      Serial.print("[FAULT] Датчик ");
+      Serial.print(SENS_NAMES[idx]);
+      Serial.println(" восстановлен");
+    }
+  } else {
+    sensGoodStreak[idx] = 0;
+  }
+}
+
+void serviceSensorFaults() {
+  unsigned long now = millis();
+  for (int i = 0; i < SENS_COUNT; i++) {
+    if (!sensFault[i] && (now - sensLastGoodMs[i] > SENSOR_FAULT_TIMEOUT_MS)) {
+      sensFault[i] = true;
+      faultsChanged = true;
+      Serial.print("[FAULT] НЕИСПРАВЕН датчик ");
+      Serial.print(SENS_NAMES[i]);
+      Serial.println(" (обрыв, ошибка CRC или нет датчика)");
+    }
+  }
+}
+
+// Термопара дымовых газов читается независимо от шины 1-Wire (MAX6675: не чаще раза в 220 мс)
+void pollFlueSensor() {
+  static unsigned long lastReadMs = 0;
+  unsigned long now = millis();
+  if (now - lastReadMs < 1000UL) return;
+  lastReadMs = now;
+
+  float tf = thermocouple.readCelsius();
+  if (!isnan(tf) && tf > 0.0f && tf < 1000.0f) {
+    tempFlue = tf;
+    flueSensorOk = true;
+  } else {
+    flueSensorOk = false;
+  }
+  sensorReportOk(SENS_FLUE, flueSensorOk);
+}
+
+// ------------------------------------------
+// Защита от потери сигнала Zero-Cross
+// ------------------------------------------
+// Если сигнала нет, затвор симистора мог остаться в HIGH (мощность >= 98%),
+// и вентилятор продолжил бы работать. Поэтому при пропаже ZC вентилятор
+// принудительно выключается, а повторный пуск разрешается только после
+// ZC_RECOVER_MS стабильного сигнала.
+#define ZC_TIMEOUT_MS   100UL    // нет импульса дольше этого времени = сигнал потерян
+#define ZC_RECOVER_MS   1000UL   // сигнал должен быть стабилен столько, чтобы снять неисправность
+
+bool zcFault = false;
+static unsigned long zcGoodSinceMs = 0;
+
+static bool zeroCrossFresh() {
+  uint32_t last = lastZeroCrossMs;
+  return (last != 0U) && ((uint32_t)(millis() - last) <= ZC_TIMEOUT_MS);
+}
+
+void serviceZeroCrossWatchdog() {
+  unsigned long now = millis();
+
+  if (zeroCrossFresh()) {
+    if (zcFault) {
+      if (zcGoodSinceMs == 0) {
+        zcGoodSinceMs = now;
+      } else if (now - zcGoodSinceMs >= ZC_RECOVER_MS) {
+        zcFault = false;
+        faultsChanged = true;
+        zcGoodSinceMs = 0;
+        Serial.println("[ZC] Сигнал Zero-Cross восстановлен, вентилятор разрешён");
+      }
+    }
+    return;
+  }
+
+  // Сигнала нет
+  zcGoodSinceMs = 0;
+  if (dimEnabled) {
+    // Вентилятор был включён, а сигнала нет: немедленно выключаем и фиксируем неисправность
+    setFanDimmer(false, 0);
+    currentFanPower = 0;
+    if (!zcFault) {
+      zcFault = true;
+      faultsChanged = true;
+      Serial.println("[ZC] ПОТЕРЯ Zero-Cross: вентилятор принудительно выключен");
+    }
+  }
+}
+
+// ==========================================
+// 7. ЭНЕРГОНЕЗАВИСИМОЕ ХРАНИЛИЩЕ (KV во флеш-памяти ESP32)
+// ==========================================
+#define SETTINGS_KV_KEY          "boiler_cfg"
+#define SETTINGS_MAGIC           0xB011
+#define SETTINGS_SAVE_DELAY_MS   2000UL   // запись во флеш через 2 с после последнего изменения
+
+struct StoredSettings {
+  uint16_t magic;
+  uint8_t  boilerEnabled;
+  uint8_t  reserved;
+  int16_t  targetTemp;
+  int16_t  pumpStartTemp;
+  int16_t  alarmHyst;
+  uint16_t checksum;
+};
+
+static bool settingsDirty = false;
+static unsigned long settingsDirtyMs = 0;
+
+// Принимает сырые байты, а не StoredSettings: генератор прототипов Arduino
+// вставляет прототипы функций выше определения структуры и ломал бы сборку.
+static uint16_t settingsChecksum(const uint8_t* p, size_t len) {
+  uint16_t sum = 0x5A5A;
+  for (size_t i = 0; i < len; i++) {
+    sum = (uint16_t)((sum << 1) ^ (sum >> 15) ^ p[i]);
+  }
+  return sum;
+}
+
+void loadBoilerSettings() {
+  settings.boilerEnabled = true;
+  settings.targetTemp    = 65;
+  settings.pumpStartTemp = 45;
+  settings.alarmHysteresis = 8;
+
+#if defined(BOILER_HAS_KV)
+  uint8_t* data = NULL;
+  size_t len = 0;
+  int rt = tal_kv_get(SETTINGS_KV_KEY, &data, &len);
+  char msg[192];
+  if (rt == 0 && data != NULL && len == sizeof(StoredSettings)) {
+    StoredSettings st;
+    memcpy(&st, data, sizeof(st));
+    if (st.magic == SETTINGS_MAGIC && st.checksum == settingsChecksum((const uint8_t*)&st, offsetof(StoredSettings, checksum))) {
+      settings.boilerEnabled = (st.boilerEnabled != 0);
+      settings.targetTemp    = constrain((int)st.targetTemp, 45, 85);
+      settings.pumpStartTemp = constrain((int)st.pumpStartTemp, 30, 65);
+      settings.alarmHysteresis = constrain((int)st.alarmHyst, 2, 20);
+      Serial.println("[KV] Уставки прочитаны из флеш-памяти");
+    } else {
+      Serial.println("[KV] Данные повреждены, значения по умолчанию");
+    }
+  } else {
+    snprintf(msg, sizeof(msg), "[KV] Сохранённых уставок нет (rt=%d), значения по умолчанию\n", rt);
+    Serial.print(msg);
+  }
+  if (data != NULL) {
+    tal_kv_free(data);
+  }
+#else
+  Serial.println("[KV] tal_kv.h не найден: сохранение во флеш недоступно, значения по умолчанию");
+#endif
+
+  char buf[192];
+  snprintf(buf, sizeof(buf), "[KV] Уставки: power=%d, target=%d, pump=%d, hyst=%d\n",
+           settings.boilerEnabled ? 1 : 0, settings.targetTemp, settings.pumpStartTemp, settings.alarmHysteresis);
+  Serial.print(buf);
+}
+
+static void flushBoilerSettings() {
+#if defined(BOILER_HAS_KV)
+  StoredSettings st;
+  memset(&st, 0, sizeof(st));
+  st.magic         = SETTINGS_MAGIC;
+  st.boilerEnabled = settings.boilerEnabled ? 1 : 0;
+  st.targetTemp    = (int16_t)settings.targetTemp;
+  st.pumpStartTemp = (int16_t)settings.pumpStartTemp;
+  st.alarmHyst     = (int16_t)settings.alarmHysteresis;
+  st.checksum      = settingsChecksum((const uint8_t*)&st, offsetof(StoredSettings, checksum));
+
+  int rt = tal_kv_set(SETTINGS_KV_KEY, (const uint8_t*)&st, sizeof(st));
+  char buf[192];
+  snprintf(buf, sizeof(buf), "[KV] Запись во флеш: power=%d, target=%d, pump=%d, hyst=%d (rt=%d)\n",
+           settings.boilerEnabled ? 1 : 0, settings.targetTemp, settings.pumpStartTemp, settings.alarmHysteresis, rt);
+  Serial.print(buf);
+#endif
+}
+
+// Помечает уставки изменёнными; фактическая запись — в serviceSettingsSave(),
+// чтобы ползунок в приложении не изнашивал флеш-память частыми записями.
+void saveBoilerSettings() {
+  settingsDirty = true;
+  settingsDirtyMs = millis();
+}
+
+void serviceSettingsSave() {
+  if (settingsDirty && (millis() - settingsDirtyMs >= SETTINGS_SAVE_DELAY_MS)) {
+    settingsDirty = false;
+    flushBoilerSettings();
+  }
+}
+
+// ==========================================
+// 8. TUYA (TuyaIoT) И КНОПКА СБРОСА ПРИВЯЗКИ
+// ==========================================
+bool tuyaConnected = false;
+
+void beepOnce(uint16_t ms) {
+  digitalWrite(BUZZER_PIN, HIGH);
+  delay(ms);
+  digitalWrite(BUZZER_PIN, LOW);
+}
+
+// Сброс привязки: устройство снова входит в режим сопряжения
+void resetTuyaBinding() {
+  Serial.println("[TUYA] Сброс привязки, режим сопряжения");
+  beepOnce(200);
+  tuyaConnected = false;
+  TuyaIoT.remove();
+}
+
+// Долгое нажатие кнопки (3 с) = сброс привязки (как в примере quickStart)
+void buttonCheck() {
+  static uint32_t pressMs = 0;
+  static bool pressed = false;
+  static bool fired = false;
+
+  // Защита от ложного сброса привязки: кнопка "вооружается" только после того,
+  // как на входе стабильно был высокий уровень (кнопка отпущена) не менее 300 мс.
+  // Если вход после включения питания всё время LOW (кнопка зажата, замкнут на
+  // землю или плавает), сброс привязки не выполняется.
+  static bool armed = false;
+  static uint32_t highSinceMs = 0;
+  static bool warnedStuck = false;
+
+  // Диагностика: печать каждого изменения уровня на входе кнопки
+  static int lastLevel = -1;
+  static uint32_t lastEdgeMs = 0;
+  int level = digitalRead(PAIR_BTN_PIN);
+  if (level != lastLevel && (millis() - lastEdgeMs) > 50UL) {
+    if (lastLevel != -1) {
+      Serial.println(level == LOW ? "[BTN] Уровень LOW (нажата)" : "[BTN] Уровень HIGH (отпущена)");
+    }
+    lastLevel = level;
+    lastEdgeMs = millis();
+  }
+
+  // Кнопка была зажата уже в момент первой проверки после включения питания:
+  // считаем это удержанием при включении (сброс привязки через BTN_LONGPRESS_MS от старта).
+  static bool bootChecked = false;
+  static bool bootHold = false;
+  if (!bootChecked) {
+    bootChecked = true;
+    bootHold = (level == LOW);
+  }
+
+  if (!armed) {
+    if (level != LOW) {
+      bootHold = false;
+      if (highSinceMs == 0) {
+        highSinceMs = millis();
+        if (highSinceMs == 0) highSinceMs = 1;
+      } else if (millis() - highSinceMs >= 300UL) {
+        armed = true;
+        Serial.println("[BTN] Кнопка сопряжения активна (долгое нажатие 3 с = сброс привязки)");
+      }
+    } else {
+      highSinceMs = 0;
+      if (bootHold && !fired && millis() >= BTN_LONGPRESS_MS) {
+        // Удержание с момента включения питания >= 3 с
+        fired = true;
+        Serial.println("[BTN] Удержание при включении: сброс привязки");
+        resetTuyaBinding();
+      }
+    }
+    return;
+  }
+
+  if (digitalRead(PAIR_BTN_PIN) == LOW) {
+    if (!pressed) {
+      pressed = true;
+      fired = false;
+      pressMs = millis();
+    } else if (!fired && (millis() - pressMs >= BTN_LONGPRESS_MS)) {
+      fired = true;
+      resetTuyaBinding();
+    }
+  } else {
+    pressed = false;
+    fired = false;
+  }
+}
+
+void sendTelemetryToTuya() {
+  if (!tuyaInitialized || !tuyaConnected) return;
+
+  TuyaIoT.write(DPID_POWER,       (bool)settings.boilerEnabled);
+  TuyaIoT.write(DPID_TARGET_TEMP, (int)settings.targetTemp);
+  TuyaIoT.write(DPID_PUMP_TEMP,   (int)settings.pumpStartTemp);
+  TuyaIoT.write(DPID_TEMP_SUPPLY, (int)round(tempSupply));
+  TuyaIoT.write(DPID_TEMP_RETURN, (int)round(tempReturn));
+  TuyaIoT.write(DPID_TEMP_FLUE,   (int)round(tempFlue));
+  TuyaIoT.write(DPID_FAN_POWER,   (int)currentFanPower);
+  TuyaIoT.write(DPID_PUMP_STATE,  (bool)pumpState);
+  TuyaIoT.write(DPID_ALARM,       (bool)alarmActive);
+  TuyaIoT.write(DPID_ALARM_HYST,  (int)settings.alarmHysteresis);
+  TuyaIoT.write(DPID_FAULT_SUPPLY, (bool)sensFault[SENS_SUPPLY]);
+  TuyaIoT.write(DPID_FAULT_RETURN, (bool)sensFault[SENS_RETURN]);
+  TuyaIoT.write(DPID_FAULT_FLUE,   (bool)sensFault[SENS_FLUE]);
+  TuyaIoT.write(DPID_FAULT_ZC,     (bool)zcFault);
+
+  if (verboseDebug) {
+    Serial.println("[TUYA] Телеметрия отправлена");
+  }
+}
+
+void applyDpValue(int dpid, int value) {
+  bool changed = false;
+
+  if (dpid == DPID_POWER) {
+    settings.boilerEnabled = (value != 0);
+    changed = true;
+  } else if (dpid == DPID_TARGET_TEMP) {
+    settings.targetTemp = constrain(value, 45, 85);
+    changed = true;
+  } else if (dpid == DPID_PUMP_TEMP) {
+    settings.pumpStartTemp = constrain(value, 30, 65);
+    changed = true;
+  } else if (dpid == DPID_ALARM_HYST) {
+    settings.alarmHysteresis = constrain(value, 2, 20);
+    changed = true;
+  }
+
+  if (changed) {
+    saveBoilerSettings();
+    sendTelemetryToTuya();
+  }
+}
+
+void tuyaIoTEventCallback(tuya_event_msg_t *event) {
+  tuya_event_id_t eventId = TuyaIoT.eventGetId(event);
+
+  switch (eventId) {
+    case TUYA_EVENT_BIND_START:
+      Serial.println("[TUYA] Режим сопряжения: добавьте устройство в приложении Tuya");
+      break;
+
+    case TUYA_EVENT_ACTIVATE_SUCCESSED:
+      Serial.println("[TUYA] Устройство активировано");
+      break;
+
+    case TUYA_EVENT_MQTT_CONNECTED:
+      Serial.println("[TUYA] Подключено к облаку Tuya");
+      tuyaConnected = true;
+      sendTelemetryToTuya();
+      break;
+
+    case TUYA_EVENT_TIMESTAMP_SYNC:
+      tal_time_set_posix(event->value.asInteger, 1);
+      break;
+
+    case TUYA_EVENT_DP_RECEIVE_OBJ: {
+      uint16_t dpNum = TuyaIoT.eventGetDpNum(event);
+      for (uint16_t i = 0; i < dpNum; i++) {
+        uint8_t dpid = TuyaIoT.eventGetDpId(event, i);
+        if (dpid == DPID_POWER || dpid == DPID_TARGET_TEMP || dpid == DPID_PUMP_TEMP || dpid == DPID_ALARM_HYST) {
+          int value = 0;
+          TuyaIoT.read(event, dpid, value);
+          applyDpValue(dpid, value);
+        }
+      }
+      break;
+    }
+
+    default:
+      break;
+  }
+}
+
+bool initTuyaClient() {
+  if (tuyaInitialized) return true;
+
+  TuyaIoT.setEventCallback(tuyaIoTEventCallback);
+
+  tuya_iot_license_t license;
+  int rt = TuyaIoT.readBoardLicense(&license);
+  if (OPRT_OK != rt) {
+    license.uuid    = (char *)TUYA_DEVICE_UUID;
+    license.authkey = (char *)TUYA_DEVICE_AUTH;
+  }
+  TuyaIoT.setLicense(license.uuid, license.authkey);
+
+  TuyaIoT.begin(TUYA_PRODUCT_ID, PROJECT_VERSION);
+
+  tuyaInitialized = true;
+  Serial.println("[TUYA] Клиент инициализирован");
+  return true;
+}
+
+// ==========================================
+// 9. МОНИТОРИНГ ОТЛАДКИ ЧЕРЕЗ COM-ПОРТ
+// ==========================================
+void printDebugHelp() {
+  Serial.println("\n=== КОМАНДЫ ОТЛАДКИ COM (115200) ===");
+  Serial.println("  help / ?           - список команд");
+  Serial.println("  status / stat      - подробный снимок датчиков, выходов и Tuya");
+  Serial.println("  pair               - сбросить привязку Tuya и войти в режим сопряжения");
+  Serial.println("  scan               - пересканировать шину DS18B20 и вывести ROM");
+  Serial.println("  btn                - показать текущий уровень на входе кнопки сопряжения");
+  Serial.println("  purge              - принудительно запустить продувку 15 с");
+  Serial.println("  alarmtest          - тестово включить аварию/зуммер/насос");
+  Serial.println("  alarmoff           - снять тестовую аварию");
+  Serial.println("  set <target> <pump>- задать целевую T (45..85) и старт насоса (30..65)");
+  Serial.println("  hyst <2..20>       - гистерезис аварии: сброс при T <= 88 - значение");
+  Serial.println("  dbg <0|1>          - выключить/включить подробный лог цикла");
+  Serial.println("====================================\n");
+}
+
+void printFullDebugStatus() {
+  uint32_t zcAge = (lastZeroCrossMs > 0) ? (millis() - lastZeroCrossMs) : 0U;
+  char buf[560];
+  snprintf(buf, sizeof(buf),
+           "\n[DBG] uptime=%lu ms | tuyaInit=%s | act=%s\n"
+           "[DBG] power=%s | target=%d C | pumpStart=%d C | alarmMax=%.1f C | hyst=%d C | latched=%s\n"
+           "[DBG] supply=%.1f C (%s) | return=%.1f C (%s) | flue=%.1f C (%s)\n"
+           "[DBG] pump=%s | fan=%d%% (dimEn=%s, zcAge=%lu ms, zcFault=%s) | purge=%s | alarm=%s\n",
+           millis(),
+           tuyaInitialized ? "YES" : "NO",
+           tuyaConnected ? "YES" : "NO",
+           settings.boilerEnabled ? "ON" : "OFF",
+           settings.targetTemp,
+           settings.pumpStartTemp,
+           maxAlarmTemp,
+           settings.alarmHysteresis,
+           overheatLatched ? "YES" : "NO",
+           tempSupply, supplySensorOk ? "OK" : "ERR",
+           tempReturn, returnSensorOk ? "OK" : "ERR",
+           tempFlue, flueSensorOk ? "OK" : "ERR",
+           pumpState ? "ON" : "OFF",
+           currentFanPower,
+           dimEnabled ? "ON" : "OFF",
+           (unsigned long)zcAge,
+           zcFault ? "YES" : "NO",
+           isPurging ? "YES" : "NO",
+           alarmActive ? "YES" : "NO");
+  Serial.print(buf);
+  Serial.print("[DBG] faults: подача=");
+  Serial.print(sensFault[SENS_SUPPLY] ? "ДА" : "нет");
+  Serial.print(" обратка=");
+  Serial.print(sensFault[SENS_RETURN] ? "ДА" : "нет");
+  Serial.print(" дым=");
+  Serial.print(sensFault[SENS_FLUE] ? "ДА" : "нет");
+  Serial.print(" zero-cross=");
+  Serial.println(zcFault ? "ДА" : "нет");
+}
+
+void handleSerialCommand(char* line) {
+  while (*line == ' ' || *line == '\t') line++;
+  size_t len = strlen(line);
+  while (len > 0 && (line[len - 1] == ' ' || line[len - 1] == '\t' ||
+                     line[len - 1] == '\r' || line[len - 1] == '\n')) {
+    line[--len] = '\0';
+  }
+  if (len == 0) return;
+
+  char logBuf[128];
+  snprintf(logBuf, sizeof(logBuf), "[COM] Команда: %s\n", line);
+  Serial.print(logBuf);
+
+  if (strcmp(line, "help") == 0 || strcmp(line, "?") == 0) {
+    printDebugHelp();
+  } else if (strcmp(line, "status") == 0 || strcmp(line, "stat") == 0) {
+    printFullDebugStatus();
+  } else if (strcmp(line, "pair") == 0) {
+    if (tuyaInitialized) {
+      Serial.println("[COM] Сброс привязки Tuya");
+      resetTuyaBinding();
+    } else {
+      Serial.println("[COM] Tuya не инициализирован");
+    }
+  } else if (strcmp(line, "btn") == 0) {
+    char bt[128];
+    snprintf(bt, sizeof(bt), "[COM] Кнопка GPIO%d: %s\n", (int)PAIR_BTN_PIN,
+             (digitalRead(PAIR_BTN_PIN) == LOW) ? "LOW" : "HIGH");
+    Serial.print(bt);
+  } else if (strcmp(line, "scan") == 0) {
+    initDs18b20Sensors();
+  } else if (strcmp(line, "purge") == 0) {
+    isPurging = true;
+    lastPurgeTime = millis();
+    Serial.println("[COM] Запущена тестовая продувка (15 с, 40%)");
+  } else if (strcmp(line, "alarmtest") == 0) {
+    testAlarmForced = true;
+    Serial.println("[COM] Включён тестовый режим аварии");
+  } else if (strcmp(line, "alarmoff") == 0) {
+    testAlarmForced = false;
+    Serial.println("[COM] Тестовый режим аварии отключён");
+  } else if (strncmp(line, "dbg ", 4) == 0) {
+    verboseDebug = (atoi(line + 4) != 0);
+    Serial.println(verboseDebug ? "[COM] Подробный лог: ВКЛ" : "[COM] Подробный лог: ВЫКЛ");
+  } else if (strncmp(line, "hyst ", 5) == 0) {
+    settings.alarmHysteresis = constrain(atoi(line + 5), 2, 20);
+    saveBoilerSettings();
+    sendTelemetryToTuya();
+    char hb[192];
+    snprintf(hb, sizeof(hb), "[COM] Гистерезис аварии: %d C (сброс при T <= %.1f C)\n",
+             settings.alarmHysteresis, maxAlarmTemp - (float)settings.alarmHysteresis);
+    Serial.print(hb);
+  } else if (strncmp(line, "set ", 4) == 0) {
+    int tVal = 0, pVal = 0;
+    if (sscanf(line + 4, "%d %d", &tVal, &pVal) == 2) {
+      settings.targetTemp = constrain(tVal, 45, 85);
+      settings.pumpStartTemp = constrain(pVal, 30, 65);
+      saveBoilerSettings();
+      sendTelemetryToTuya();
+    } else {
+      Serial.println("[COM] Формат: set <target 45..85> <pump 30..65>");
+    }
+  } else {
+    Serial.println("[COM] Неизвестная команда. Введите 'help'");
+  }
+}
+
+void pollSerialDebug() {
+  while (Serial.available() > 0) {
+    char ch = (char)Serial.read();
+    if (ch == '\n' || ch == '\r') {
+      serialCmdBuf[serialCmdPos] = '\0';
+      handleSerialCommand(serialCmdBuf);
+      serialCmdPos = 0;
+    } else if (serialCmdPos < sizeof(serialCmdBuf) - 1U) {
+      serialCmdBuf[serialCmdPos++] = ch;
+    }
+  }
+}
+
+// ==========================================
+// 10. ЛОГИКА УПРАВЛЕНИЯ КОТЛОМ (АВТОНОМНАЯ)
+// ==========================================
+void updateBuzzerAlarm(bool active) {
+  if (!active) {
+    digitalWrite(BUZZER_PIN, LOW);
+    return;
+  }
+  unsigned long now = millis();
+  if (now - lastBuzzerToggleMs >= 400UL) {
+    lastBuzzerToggleMs = now;
+    digitalWrite(BUZZER_PIN, !digitalRead(BUZZER_PIN));
+  }
+}
+
+void pollSensorsNonBlocking() {
+  unsigned long now = millis();
+
+  if (!conversionPending) {
+    if (ds18b20StartConversionAll(ONE_WIRE_BUS)) {
+      conversionStartMs = now;
+      conversionPending = true;
+    } else {
+      supplySensorOk = false;
+      returnSensorOk = false;
+      sensorReportOk(SENS_SUPPLY, false);
+      sensorReportOk(SENS_RETURN, false);
+    }
+    return;
+  }
+
+  if (now - conversionStartMs < 750UL) {
+    return;
+  }
+
+  conversionPending = false;
+
+  float tSup = 0.0f;
+  if (hasSupplyRom && ds18b20ReadTempByRom(ONE_WIRE_BUS, ROM_SUPPLY, &tSup)) {
+    tempSupply = tSup;
+    supplySensorOk = true;
+  } else {
+    supplySensorOk = false;
+  }
+  sensorReportOk(SENS_SUPPLY, supplySensorOk);
+
+  float tRet = 0.0f;
+  if (hasReturnRom && ds18b20ReadTempByRom(ONE_WIRE_BUS, ROM_RETURN, &tRet)) {
+    tempReturn = tRet;
+    returnSensorOk = true;
+  } else {
+    returnSensorOk = false;
+  }
+  sensorReportOk(SENS_RETURN, returnSensorOk);
+
+  if (ds18b20StartConversionAll(ONE_WIRE_BUS)) {
+    conversionStartMs = millis();
+    conversionPending = true;
+  }
+
+}
+
+void controlBoiler() {
+  // Гистерезис аварии: включается при T >= maxAlarmTemp, снимается только
+  // при остывании до T <= maxAlarmTemp - alarmHysteresis.
+  if (supplySensorOk) {
+    if (tempSupply >= maxAlarmTemp) {
+      overheatLatched = true;
+    } else if (overheatLatched && tempSupply <= (maxAlarmTemp - (float)settings.alarmHysteresis)) {
+      overheatLatched = false;
+      Serial.println("[ALARM] Перегрев снят: подача остыла");
+    }
+  }
+  bool overheat = overheatLatched;
+  bool sensorFault = sensFault[SENS_SUPPLY]
+                     || (STOP_ON_RETURN_FAULT && sensFault[SENS_RETURN])
+                     || (STOP_ON_FLUE_FAULT && sensFault[SENS_FLUE]);
+
+  if (testAlarmForced || sensorFault || overheat) {
+    alarmActive = true;
+    currentFanPower = 0;
+    setFanDimmer(false, 0);
+    isPurging = false;
+
+    pumpState = true;
+    digitalWrite(PUMP_RELAY_PIN, HIGH);
+    updateBuzzerAlarm(true);
+
+    static unsigned long lastAlarmLogMs = 0;
+    if (millis() - lastAlarmLogMs > 3000UL) {
+      lastAlarmLogMs = millis();
+      if (testAlarmForced) {
+        Serial.println("[ALARM] Тестовая авария активна (команда alarmoff для снятия)");
+      } else if (overheat) {
+        char buf[192];
+        snprintf(buf, sizeof(buf), "[ALARM] Перегрев подачи: %.1f °C, сброс при <= %.1f °C\n",
+                 tempSupply, maxAlarmTemp - (float)settings.alarmHysteresis);
+        Serial.print(buf);
+      } else {
+        Serial.print("[ALARM] Неисправность датчика, котёл остановлен:");
+        if (sensFault[SENS_SUPPLY]) Serial.print(" подача");
+        if (sensFault[SENS_RETURN]) Serial.print(" обратка");
+        if (sensFault[SENS_FLUE])   Serial.print(" дым");
+        Serial.println();
+      }
+    }
+    return;
+  }
+
+  alarmActive = false;
+  updateBuzzerAlarm(false);
+
+  if (tempSupply >= (float)settings.pumpStartTemp) {
+    pumpState = true;
+  } else if (tempSupply <= ((float)settings.pumpStartTemp - 2.0f)) {
+    pumpState = false;
+  }
+  digitalWrite(PUMP_RELAY_PIN, pumpState ? HIGH : LOW);
+
+  // Нет сигнала Zero-Cross: вентилятор заблокирован, сигнализируем (зуммер + авария в Tuya)
+  if (zcFault) {
+    currentFanPower = 0;
+    setFanDimmer(false, 0);
+    isPurging = false;
+    alarmActive = true;
+    updateBuzzerAlarm(true);
+
+    static unsigned long lastZcLogMs = 0;
+    if (millis() - lastZcLogMs > 3000UL) {
+      lastZcLogMs = millis();
+      Serial.println("[ALARM] Нет сигнала Zero-Cross: вентилятор заблокирован");
+    }
+    return;
+  }
+
+  if (!settings.boilerEnabled) {
+    currentFanPower = 0;
+    setFanDimmer(false, 0);
+    isPurging = false;
+    return;
+  }
+
+  if (tempSupply >= (float)settings.targetTemp) {
+    unsigned long now = millis();
+    if (!isPurging && (now - lastPurgeTime >= 600000UL)) {
+      isPurging = true;
+      lastPurgeTime = now;
+    }
+
+    if (isPurging) {
+      if (now - lastPurgeTime < 15000UL) {
+        currentFanPower = 40;
+        setFanDimmer(true, currentFanPower);
+      } else {
+        isPurging = false;
+        currentFanPower = 0;
+        setFanDimmer(false, 0);
+      }
+    } else {
+      currentFanPower = 0;
+      setFanDimmer(false, 0);
+    }
+    return;
+  }
+
+  isPurging = false;
+  float error = (float)settings.targetTemp - tempSupply;
+  if (error >= 10.0f) {
+    currentFanPower = maxFanPower;
+  } else {
+    currentFanPower = map((int)(error * 10.0f), 0, 100, minFanPower, maxFanPower);
+  }
+  setFanDimmer(true, currentFanPower);
+}
+
+// ==========================================
+// 11. ЗАПУСК И ОСНОВНОЙ ЦИКЛ
+// ==========================================
+void setup() {
+  Serial.begin(115200);
+  Log.begin();
+#if defined(BOILER_HAS_ESP_LOG)
+  // Драйвер GPIO пишет INFO-строку на каждый pinMode(); 1-Wire делает это на каждый бит.
+  // Оставляем только предупреждения и ошибки.
+  esp_log_level_set("gpio", ESP_LOG_WARN);
+#endif
+  delay(200);
+  Serial.println("\n[BOOT] Запуск Boiler_2 на платформе tuya_open");
+
+  // Выходы в безопасное состояние
+  pinMode(PUMP_RELAY_PIN, OUTPUT);
+  pinMode(BUZZER_PIN, OUTPUT);
+  pinMode(DIMMER_PWM_PIN, OUTPUT);
+  digitalWrite(PUMP_RELAY_PIN, LOW);
+  digitalWrite(BUZZER_PIN, LOW);
+  digitalWrite(DIMMER_PWM_PIN, LOW);
+
+  pinMode(PAIR_BTN_PIN, INPUT_PULLUP);
+  {
+    char bb[160];
+    snprintf(bb, sizeof(bb), "[BOOT] Кнопка сопряжения: GPIO%d, уровень=%s\n",
+             (int)PAIR_BTN_PIN, (digitalRead(PAIR_BTN_PIN) == LOW) ? "LOW" : "HIGH");
+    Serial.print(bb);
+  }
+
+  printDebugHelp();
+  loadBoilerSettings();
+
+  owReleaseHigh(ONE_WIRE_BUS);
+  initDs18b20Sensors();
+
+  pinMode(DIMMER_ZC_PIN, INPUT_PULLUP);
+  attachInterrupt(DIMMER_ZC_PIN, onZeroCross, RISING);
+
+  initTuyaClient();
+
+  unsigned long startMillis = millis();
+  lastPurgeTime = startMillis - 600000UL;
+  lastLogicTime = startMillis - 2000UL;
+}
+
+void loop() {
+  pollSerialDebug();
+  serviceDimmerPulse();
+  pollSensorsNonBlocking();
+  serviceZeroCrossWatchdog();
+  pollFlueSensor();
+  serviceSensorFaults();
+  buttonCheck();
+  serviceSettingsSave();
+
+  // Сообщить о неисправностях в Tuya сразу при изменении
+  if (faultsChanged) {
+    faultsChanged = false;
+    sendTelemetryToTuya();
+  }
+
+  unsigned long now = millis();
+
+  if (now - lastLogicTime >= 2000UL) {
+    lastLogicTime = now;
+    controlBoiler();
+  }
+
+  if (now - lastTelemetryTime >= 15000UL) {
+    lastTelemetryTime = now;
+    sendTelemetryToTuya();
+    char buf[220];
+    snprintf(buf, sizeof(buf),
+             "[STAT] Подача: %.1f (%s) | Обратка: %.1f (%s) | Дым: %.1f (%s) | Насос: %s | Вент: %d%% | Авария: %s\n",
+             tempSupply, supplySensorOk ? "OK" : "ERR",
+             tempReturn, returnSensorOk ? "OK" : "ERR",
+             tempFlue, flueSensorOk ? "OK" : "ERR",
+             pumpState ? "ON" : "OFF",
+             currentFanPower,
+             alarmActive ? "YES" : "NO");
+    Serial.print(buf);
+  }
+}

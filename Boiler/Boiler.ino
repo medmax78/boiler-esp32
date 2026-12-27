@@ -1,4 +1,4 @@
-// Version 1.0.8
+// Version 1.0.9
 // История версий: CHANGELOG.md в репозитории. При каждом изменении прошивки увеличивайте номер ниже.
 #include <stdint.h>
 #include <stddef.h>
@@ -36,7 +36,7 @@
 #define TUYA_DEVICE_UUID  "YOUR_DEVICE_UUID"
 #define TUYA_DEVICE_AUTH  "YOUR_DEVICE_AUTH_KEY"
 #ifndef PROJECT_VERSION
-#define PROJECT_VERSION "1.0.8"   // Version 1.0.8
+#define PROJECT_VERSION "1.0.9"   // Version 1.0.9
 #endif
 
 // ==========================================
@@ -457,7 +457,7 @@ BoilerSettings settings = {
   .kindleHoldMin = 2,
   .kindleTimeMin = 30,
   .extTemp       = 40,
-  .extTimeMin    = 120
+  .extTimeMin    = 60
 };
 
 // Авария перегрева: подача >= уставка + ALARM_OVER_SETPOINT или выше ALARM_ABS_MAX_TEMP
@@ -493,7 +493,7 @@ static int flueFanCap = 100;                        // текущий потол
 #define KINDLE_EXIT_TEMP   (settings.kindleTemp)
 #define KINDLE_HOLD_MS     ((unsigned long)settings.kindleHoldMin * 60000UL)
 #define KINDLE_TIMEOUT_MS  ((unsigned long)settings.kindleTimeMin * 60000UL)
-// Тушение заканчивается при подаче <= settings.extTemp (по умолчанию 40 °C) или через settings.extTimeMin минут (по умолчанию 120), затем ОТКЛЮЧЕНО.
+// Тушение заканчивается при подаче <= settings.extTemp (по умолчанию 40 °C) или через settings.extTimeMin минут (по умолчанию 60), затем ОТКЛЮЧЕНО.
 #define EXT_EXIT_SUPPLY    (settings.extTemp)
 #define EXT_TIMEOUT_MS     ((unsigned long)settings.extTimeMin * 60000UL)
 
@@ -514,8 +514,10 @@ static bool fanUserOff = false;                      // вентилятор в�
 static unsigned long fanUserOffMs = 0;
 static unsigned long modeStartMs = 0;
 static unsigned long kindleHotSinceMs = 0;           // с какого момента подача держится не ниже KINDLE_EXIT_TEMP (0 = не держится)
-#define EXTINCT_DELTA        2                          // гашение: подача ниже предела (KINDLE_EXIT_TEMP) на 2 °C
-#define EXTINCT_TIME_MS      (60UL * 60UL * 1000UL)     // и не поднимается выше этого значения 60 минут (время погасания)
+// Гашение (котёл погас): в РАБОТЕ подача ниже settings.extTemp (ТЕМП ТУШЕНИЯ) на 2 °C и не поднимается выше этого значения
+// settings.extTimeMin минут (ВРЕМЯ ТУШЕНИЯ). Тогда режим ТУШЕНИЕ (наддув остановлен, на дисплее «ГАШЕНИЕ»),
+// через те же ВРЕМЯ ТУШЕНИЯ минут ОТКЛЮЧЕНО.
+#define EXTINCT_DELTA        2
 static unsigned long extinctLowSinceMs = 0;          // с какого момента подача ниже порога гашения (0 = нет)
 static bool burnedOut = false;                       // котёл погас: «ГАШЕНИЕ» на дисплее до смены режима
 // Автоопределение растопки: в режиме ОТКЛЮЧЕНО, если подача выросла на 10 °C за 2 минуты, включается РАСТОПКА.
@@ -720,7 +722,7 @@ void loadBoilerSettings() {
   settings.kindleHoldMin = 2;
   settings.kindleTimeMin = 30;
   settings.extTemp = 40;
-  settings.extTimeMin = 120;
+  settings.extTimeMin = 60;
 
 #if defined(BOILER_HAS_KV)
   uint8_t* data = NULL;
@@ -740,7 +742,7 @@ void loadBoilerSettings() {
       settings.kindleHoldMin = (st.kindleHoldMin == 0) ? 2  : constrain((int)st.kindleHoldMin, 1, 10);
       settings.kindleTimeMin = (st.kindleTimeMin == 0) ? 30 : constrain((int)st.kindleTimeMin, 10, 60);
       settings.extTemp       = (st.extTemp == 0)       ? 40 : constrain((int)st.extTemp, 30, 60);
-      settings.extTimeMin    = (st.extTimeMin == 0)    ? 120 : constrain((int)st.extTimeMin, 10, 240);
+      settings.extTimeMin    = (st.extTimeMin == 0)    ? 60 : constrain((int)st.extTimeMin, 10, 240);
       Serial.println("[KV] Уставки прочитаны из флеш-памяти");
     } else {
       Serial.println("[KV] Данные повреждены, значения по умолчанию");
@@ -1482,20 +1484,23 @@ void controlBoiler() {
       }
     } else if (boilerMode == MODE_WORK) {
       // Гашение: подача на 2 °C ниже предела погасания и не поднимается выше 60 минут
-      if (supplySensorOk && tempSupply < (float)(KINDLE_EXIT_TEMP - EXTINCT_DELTA)) {
+      if (supplySensorOk && tempSupply < (float)(EXT_EXIT_SUPPLY - EXTINCT_DELTA)) {
         if (extinctLowSinceMs == 0) extinctLowSinceMs = nowM ? nowM : 1;
-        if (nowM - extinctLowSinceMs >= EXTINCT_TIME_MS) {
-          setBoilerMode(MODE_OFF, "гашение: котёл погас");
+        if (nowM - extinctLowSinceMs >= EXT_TIMEOUT_MS) {
+          setBoilerMode(MODE_EXTINGUISH, "гашение: котёл погас");
           burnedOut = true;
           {
             char gb[96];
-            snprintf(gb, sizeof(gb), "[MODE] ГАШЕНИЕ: подача ниже %d °C более 60 минут, наддув остановлен\n", KINDLE_EXIT_TEMP - EXTINCT_DELTA);
+            snprintf(gb, sizeof(gb), "[MODE] ГАШЕНИЕ: подача ниже %d °C более %d минут, наддув остановлен, через %d минут ОТКЛЮЧЕНО\n", EXT_EXIT_SUPPLY - EXTINCT_DELTA, settings.extTimeMin, settings.extTimeMin);
             Serial.print(gb);
           }
         }
       } else {
         extinctLowSinceMs = 0;
       }
+    } else if (boilerMode == MODE_EXTINGUISH && burnedOut) {
+      // Гашение: котёл уже остыл, ждём ВРЕМЯ ТУШЕНИЯ и переходим в ОТКЛЮЧЕНО
+      if (nowM - modeStartMs >= EXT_TIMEOUT_MS) setBoilerMode(MODE_OFF, "гашение закончено");
     } else if (boilerMode == MODE_EXTINGUISH || boilerMode == MODE_RESTART) {
       bool cooled = supplySensorOk && tempSupply <= (float)EXT_EXIT_SUPPLY;
       if (cooled || nowM - modeStartMs >= EXT_TIMEOUT_MS) {
@@ -1517,8 +1522,10 @@ void controlBoiler() {
     currentFanPower = 0;
     setFanDimmer(false, 0);
     isPurging = false;
-    pumpState = true;
-    digitalWrite(PUMP_RELAY_PIN, HIGH);
+    if (!burnedOut) {                    // при гашении котёл остыл: насос работает по своему порогу
+      pumpState = true;
+      digitalWrite(PUMP_RELAY_PIN, HIGH);
+    }
     return;
   }
 

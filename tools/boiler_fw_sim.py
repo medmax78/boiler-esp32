@@ -856,8 +856,8 @@ def run_selftest(sketch):
     check(v["flueSensorOk"] and v["tempFlue"] > 0, "термопара MAX6675 читается: %.2f" % v["tempFlue"])
     snap = s.snapshot(False)
     t0, t1 = lcd_text(snap)
-    check(t0.startswith("65C") and "C" in t0[6:12] and t0.rstrip().endswith("%") and norm(t1).startswith(norm("РАБОТА")) and t1.rstrip().endswith("C"), "главный экран: «%s» / «%s»" % (t0, t1))
-    check(re.fullmatch(r"65C {3}\d\d\.\d C {0,3}\d{1,3}%", t0.rstrip()) is not None and re.search(r"\d{2,3}C$", t1.rstrip()) is not None, "формат главного экрана: «%s» / «%s»" % (t0, t1))
+    check(t0.startswith("65C") and "C" in t0[6:11] and t0.rstrip().endswith("%") and norm(t1).startswith(norm("РАБОТА")) and t1.rstrip().endswith("C"), "главный экран: «%s» / «%s»" % (t0, t1))
+    check(re.fullmatch(r"65C {3}\d\d\.\dC {0,4}\d{1,3}%", t0.rstrip()) is not None and re.search(r"\d{2,3}C$", t1.rstrip()) is not None, "формат главного экрана: «%s» / «%s»" % (t0, t1))
     check(snap["lcd"]["viol"] == 0, "контроллер дисплея ни разу не был занят при записи")
     # вентилятор и симистор
     s.advance(20)

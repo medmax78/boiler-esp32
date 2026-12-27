@@ -1,4 +1,4 @@
-// Version 1.0.9
+// Version 1.0.10
 // История версий: CHANGELOG.md в репозитории. При каждом изменении прошивки увеличивайте номер ниже.
 #include <stdint.h>
 #include <stddef.h>
@@ -36,7 +36,7 @@
 #define TUYA_DEVICE_UUID  "YOUR_DEVICE_UUID"
 #define TUYA_DEVICE_AUTH  "YOUR_DEVICE_AUTH_KEY"
 #ifndef PROJECT_VERSION
-#define PROJECT_VERSION "1.0.9"   // Version 1.0.9
+#define PROJECT_VERSION "1.0.10"   // Version 1.0.10
 #endif
 
 // ==========================================
@@ -1985,12 +1985,12 @@ static void uiRender() {
       snprintf(a, sizeof(a), "РАСТОПКА");
       snprintf(b, sizeof(b), "НЕ УДАЛАСЬ");
     } else if (uiPage == 0) {
-      // 65C   31.5 C  40%      уставка, подача, вентилятор
+      // 65C   31.5C   40%      уставка, подача, вентилятор
       // РАСТОПКА        146C   режим, температура дыма
       char tg[8], su[12];
       snprintf(tg, sizeof(tg), "%dC", settings.targetTemp);
-      if (supplySensorOk) snprintf(su, sizeof(su), "%.1f C", tempSupply);
-      else snprintf(su, sizeof(su), "--.- C");
+      if (supplySensorOk) snprintf(su, sizeof(su), "%.1fC", tempSupply);
+      else snprintf(su, sizeof(su), "--.-C");
       snprintf(a, sizeof(a), "%-6s%s", tg, su);
       if (fanUserOff) snprintf(r0, sizeof(r0), "ВЫКЛ");
       else snprintf(r0, sizeof(r0), "%3d%%", currentFanPower);

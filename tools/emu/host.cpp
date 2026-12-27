@@ -43,7 +43,7 @@ Var g_vars[] = {
   {"faultSupply", &sensFault[0], 'b'}, {"faultReturn", &sensFault[1], 'b'}, {"faultFlue", &sensFault[2], 'b'},
   {"zcFault", &zcFault, 'b'}, {"dimEnabled", (void*)&dimEnabled, 'b'}, {"dimTargetPower", (void*)&dimTargetPower, 'i'},
   {"isPurging", &isPurging, 'b'}, {"boilerMode", &boilerMode, 'c'}, {"boilerEnabled", &settings.boilerEnabled, 'b'}, {"targetTemp", &settings.targetTemp, 'i'},
-  {"pumpStartTemp", &settings.pumpStartTemp, 'i'}, {"alarmHysteresis", &settings.alarmHysteresis, 'i'}, {"fanMax", &settings.fanMax, 'i'}, {"kindleTemp", &settings.kindleTemp, 'i'}, {"kindleHoldMin", &settings.kindleHoldMin, 'i'}, {"kindleTimeMin", &settings.kindleTimeMin, 'i'}, {"flueFanCap", &flueFanCap, 'i'}, {"fanUserOff", &fanUserOff, 'b'}, {"supervision", &supervision, 'b'}, {"pidI", &pidI, 'f'}, {"kindleFailed", &kindleFailed, 'b'}, {"burnedOut", &burnedOut, 'b'},
+  {"pumpStartTemp", &settings.pumpStartTemp, 'i'}, {"alarmHysteresis", &settings.alarmHysteresis, 'i'}, {"fanMax", &settings.fanMax, 'i'}, {"kindleTemp", &settings.kindleTemp, 'i'}, {"kindleHoldMin", &settings.kindleHoldMin, 'i'}, {"kindleTimeMin", &settings.kindleTimeMin, 'i'}, {"extTemp", &settings.extTemp, 'i'}, {"extTimeMin", &settings.extTimeMin, 'i'}, {"flueFanCap", &flueFanCap, 'i'}, {"fanUserOff", &fanUserOff, 'b'}, {"supervision", &supervision, 'b'}, {"pidI", &pidI, 'f'}, {"kindleFailed", &kindleFailed, 'b'}, {"burnedOut", &burnedOut, 'b'},
   {"uiMode", &uiMode, 'c'}, {"uiPage", &uiPage, 'c'}, {"uiItem", &uiItem, 'c'}, {"uiEditVal", &uiEditVal, 'i'},
   {"lcdReady", &lcdReady, 'b'}, {"lcdAddr", &lcdAddr, 'c'},
   {"tuyaInitialized", &tuyaInitialized, 'b'}, {"tuyaConnected", &tuyaConnected, 'b'},

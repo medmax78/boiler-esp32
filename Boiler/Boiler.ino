@@ -1,4 +1,4 @@
-// Version 1.0.7
+// Version 1.0.8
 // История версий: CHANGELOG.md в репозитории. При каждом изменении прошивки увеличивайте номер ниже.
 #include <stdint.h>
 #include <stddef.h>
@@ -36,7 +36,7 @@
 #define TUYA_DEVICE_UUID  "YOUR_DEVICE_UUID"
 #define TUYA_DEVICE_AUTH  "YOUR_DEVICE_AUTH_KEY"
 #ifndef PROJECT_VERSION
-#define PROJECT_VERSION "1.0.7"   // Version 1.0.7
+#define PROJECT_VERSION "1.0.8"   // Version 1.0.8
 #endif
 
 // ==========================================
@@ -86,6 +86,8 @@ static_assert(PAIR_BTN_PIN < 34 || PAIR_BTN_PIN > 39,
 #define DPID_KINDLE_TEMP  117 // Value (Send and Report) - Растопка: температура подачи для перехода в РАБОТА (предел погасания), °C (30..60)
 #define DPID_KINDLE_HOLD  118 // Value (Send and Report) - Растопка: сколько минут подача должна держаться на пределе (1..10)
 #define DPID_KINDLE_TIME  119 // Value (Send and Report) - Растопка: максимальное время растопки, минут (10..60)
+#define DPID_EXT_TEMP     120 // Value (Send and Report) - Тушение: заканчивается при подаче <= этой температуры, °C (30..60)
+#define DPID_EXT_TIME     121 // Value (Send and Report) - Тушение: максимальное время, минут (10..240)
 #define DPID_ALARM_HYST   110 // Value (Send and Report) - Гистерезис аварии, °C (сброс при T <= предел аварии - гистерезис)
 #define DPID_FAULT_SUPPLY 111 // Bool (Report Only) - Неисправность датчика подачи (обрыв/CRC/нет датчика)
 #define DPID_FAULT_RETURN 112 // Bool (Report Only) - Неисправность датчика обратки
@@ -441,6 +443,8 @@ struct BoilerSettings {
   int kindleTemp;      // растопка: температура подачи для перехода в РАБОТА (предел погасания), °C (30..60)
   int kindleHoldMin;   // растопка: сколько минут подача держится на пределе (1..10)
   int kindleTimeMin;   // растопка: максимальное время растопки, минут (10..60)
+  int extTemp;         // тушение: заканчивается при подаче <= этой температуры, °C (30..60)
+  int extTimeMin;      // тушение: максимальное время, минут (10..240)
 };
 
 BoilerSettings settings = {
@@ -451,7 +455,9 @@ BoilerSettings settings = {
   .fanMax        = 100,
   .kindleTemp    = 40,
   .kindleHoldMin = 2,
-  .kindleTimeMin = 30
+  .kindleTimeMin = 30,
+  .extTemp       = 40,
+  .extTimeMin    = 120
 };
 
 // Авария перегрева: подача >= уставка + ALARM_OVER_SETPOINT или выше ALARM_ABS_MAX_TEMP
@@ -487,8 +493,9 @@ static int flueFanCap = 100;                        // текущий потол
 #define KINDLE_EXIT_TEMP   (settings.kindleTemp)
 #define KINDLE_HOLD_MS     ((unsigned long)settings.kindleHoldMin * 60000UL)
 #define KINDLE_TIMEOUT_MS  ((unsigned long)settings.kindleTimeMin * 60000UL)
-#define EXT_EXIT_SUPPLY    40                       // тушение заканчивается при подаче <= этой температуры
-#define EXT_TIMEOUT_MS     (120UL * 60UL * 1000UL)  // или по истечении этого времени
+// Тушение заканчивается при подаче <= settings.extTemp (по умолчанию 40 °C) или через settings.extTimeMin минут (по умолчанию 120), затем ОТКЛЮЧЕНО.
+#define EXT_EXIT_SUPPLY    (settings.extTemp)
+#define EXT_TIMEOUT_MS     ((unsigned long)settings.extTimeMin * 60000UL)
 
 static uint8_t boilerMode = MODE_WORK;
 // Режим РАБОТА: ПИД-регулятор вентилятора около уставки и контрольный режим.
@@ -681,7 +688,9 @@ struct StoredSettings {
   uint8_t  kindleTemp;
   uint8_t  kindleHoldMin;
   uint8_t  kindleTimeMin;
-  uint8_t  pad;
+  uint8_t  extTemp;
+  uint8_t  extTimeMin;
+  uint8_t  pad[2];
   int16_t  targetTemp;
   int16_t  pumpStartTemp;
   int16_t  alarmHyst;
@@ -710,6 +719,8 @@ void loadBoilerSettings() {
   settings.kindleTemp = 40;
   settings.kindleHoldMin = 2;
   settings.kindleTimeMin = 30;
+  settings.extTemp = 40;
+  settings.extTimeMin = 120;
 
 #if defined(BOILER_HAS_KV)
   uint8_t* data = NULL;
@@ -728,6 +739,8 @@ void loadBoilerSettings() {
       settings.kindleTemp    = (st.kindleTemp == 0)    ? 40 : constrain((int)st.kindleTemp, 30, 60);
       settings.kindleHoldMin = (st.kindleHoldMin == 0) ? 2  : constrain((int)st.kindleHoldMin, 1, 10);
       settings.kindleTimeMin = (st.kindleTimeMin == 0) ? 30 : constrain((int)st.kindleTimeMin, 10, 60);
+      settings.extTemp       = (st.extTemp == 0)       ? 40 : constrain((int)st.extTemp, 30, 60);
+      settings.extTimeMin    = (st.extTimeMin == 0)    ? 120 : constrain((int)st.extTimeMin, 10, 240);
       Serial.println("[KV] Уставки прочитаны из флеш-памяти");
     } else {
       Serial.println("[KV] Данные повреждены, значения по умолчанию");
@@ -765,6 +778,8 @@ static void flushBoilerSettings() {
   st.kindleTemp    = (uint8_t)settings.kindleTemp;
   st.kindleHoldMin = (uint8_t)settings.kindleHoldMin;
   st.kindleTimeMin = (uint8_t)settings.kindleTimeMin;
+  st.extTemp       = (uint8_t)settings.extTemp;
+  st.extTimeMin    = (uint8_t)settings.extTimeMin;
   st.targetTemp    = (int16_t)settings.targetTemp;
   st.pumpStartTemp = (int16_t)settings.pumpStartTemp;
   st.alarmHyst     = (int16_t)settings.alarmHysteresis;
@@ -892,6 +907,8 @@ void sendTelemetryToTuya() {
   TuyaIoT.write(DPID_KINDLE_TEMP, (int)settings.kindleTemp);
   TuyaIoT.write(DPID_KINDLE_HOLD, (int)settings.kindleHoldMin);
   TuyaIoT.write(DPID_KINDLE_TIME, (int)settings.kindleTimeMin);
+  TuyaIoT.write(DPID_EXT_TEMP,    (int)settings.extTemp);
+  TuyaIoT.write(DPID_EXT_TIME,    (int)settings.extTimeMin);
   TuyaIoT.write(DPID_TARGET_TEMP, (int)settings.targetTemp);
   TuyaIoT.write(DPID_PUMP_TEMP,   (int)settings.pumpStartTemp);
   TuyaIoT.write(DPID_TEMP_SUPPLY, (int)round(tempSupply));
@@ -981,6 +998,12 @@ void applyDpValue(int dpid, int value) {
   } else if (dpid == DPID_KINDLE_TIME) {
     settings.kindleTimeMin = constrain(value, 10, 60);
     changed = true;
+  } else if (dpid == DPID_EXT_TEMP) {
+    settings.extTemp = constrain(value, 30, 60);
+    changed = true;
+  } else if (dpid == DPID_EXT_TIME) {
+    settings.extTimeMin = constrain(value, 10, 240);
+    changed = true;
   } else if (dpid == DPID_ALARM_HYST) {
     settings.alarmHysteresis = constrain(value, 2, 20);
     changed = true;
@@ -1018,7 +1041,7 @@ void tuyaIoTEventCallback(tuya_event_msg_t *event) {
       uint16_t dpNum = TuyaIoT.eventGetDpNum(event);
       for (uint16_t i = 0; i < dpNum; i++) {
         uint8_t dpid = TuyaIoT.eventGetDpId(event, i);
-        if (dpid == DPID_POWER || dpid == DPID_MODE || dpid == DPID_FAN_MAX || dpid == DPID_KINDLE_TEMP || dpid == DPID_KINDLE_HOLD || dpid == DPID_KINDLE_TIME || dpid == DPID_TARGET_TEMP || dpid == DPID_PUMP_TEMP || dpid == DPID_ALARM_HYST) {
+        if (dpid == DPID_POWER || dpid == DPID_MODE || dpid == DPID_FAN_MAX || dpid == DPID_KINDLE_TEMP || dpid == DPID_KINDLE_HOLD || dpid == DPID_KINDLE_TIME || dpid == DPID_EXT_TEMP || dpid == DPID_EXT_TIME || dpid == DPID_TARGET_TEMP || dpid == DPID_PUMP_TEMP || dpid == DPID_ALARM_HYST) {
           int value = 0;
           TuyaIoT.read(event, dpid, value);
           applyDpValue(dpid, value);
@@ -1072,6 +1095,7 @@ void printDebugHelp() {
   Serial.println("  dbg <0|1>          - выключить/включить подробный лог цикла");
   Serial.println("  fan on|off         - вентилятор вручную (только РАБОТА, сам включится через 10 минут)");
   Serial.println("  kindle <темп 30..60> <удержание 1..10 мин> <время 10..60 мин> - настройки растопки");
+  Serial.println("  stopset <темп 30..60> <время 10..240 мин> - настройки ТУШЕНИЯ");
   Serial.println("  fanmax <5..100>   - ограничение максимальной мощности вентилятора, %");
   Serial.println("  lcd                - состояние ЖК-дисплея 1602 и меню");
   Serial.println("  mode <0..4|work|kindle|stop|restart|off> - режим: работа, растопка, тушение, перезапуск, отключено");
@@ -1200,6 +1224,19 @@ void handleSerialCommand(char* line) {
     snprintf(kb, sizeof(kb), "[COM] Растопка: РАБОТА при подаче >= %d C, удержание %d мин, не дольше %d мин\n",
              settings.kindleTemp, settings.kindleHoldMin, settings.kindleTimeMin);
     Serial.print(kb);
+  } else if (strcmp(line, "stopset") == 0 || strncmp(line, "stopset ", 8) == 0) {
+    int et = 0, en = 0;
+    if (line[7] == ' ' && sscanf(line + 8, "%d %d", &et, &en) == 2) {
+      settings.extTemp = constrain(et, 30, 60);
+      settings.extTimeMin = constrain(en, 10, 240);
+      saveBoilerSettings();
+      sendTelemetryToTuya();
+    } else if (line[7] != '\0') {
+      Serial.println("[COM] Формат: stopset <темп 30..60> <время 10..240 мин>");
+    }
+    char eb[128];
+    snprintf(eb, sizeof(eb), "[COM] Тушение: ОТКЛЮЧЕНО при подаче <= %d C, не дольше %d мин\n", settings.extTemp, settings.extTimeMin);
+    Serial.print(eb);
   } else if (strncmp(line, "hyst ", 5) == 0) {
     settings.alarmHysteresis = constrain(atoi(line + 5), 2, 20);
     saveBoilerSettings();
@@ -1796,11 +1833,11 @@ static void lcdInit() {
 // ------------------------------------------
 // Меню: 4 кнопки (вверх, вниз, ввод, выход)
 // ------------------------------------------
-#define UI_ITEM_COUNT   10
+#define UI_ITEM_COUNT   12
 #define UI_IDLE_HOME_MS 30000UL
 
 static const uint8_t UI_PINS[4] = {UI_BTN_UP, UI_BTN_DOWN, UI_BTN_ENTER, UI_BTN_EXIT};
-static const char* const UI_NAMES[UI_ITEM_COUNT] = {"ТЕМП ОТОПЛЕНИЯ", "СТАРТ НАСОСА", "ГИСТЕРЕЗИС", "РЕЖИМ", "МАКС ВЕНТ", "ВЕНТИЛЯТОР", "ТЕМП РАСТОПКИ", "УДЕРЖ РАСТОПКИ", "ВРЕМЯ РАСТОПКИ", "СВЯЗЬ TUYA"};
+static const char* const UI_NAMES[UI_ITEM_COUNT] = {"ТЕМП ОТОПЛЕНИЯ", "СТАРТ НАСОСА", "ГИСТЕРЕЗИС", "РЕЖИМ", "МАКС ВЕНТ", "ВЕНТИЛЯТОР", "ТЕМП РАСТОПКИ", "УДЕРЖ РАСТОПКИ", "ВРЕМЯ РАСТОПКИ", "ТЕМП ТУШЕНИЯ", "ВРЕМЯ ТУШЕНИЯ", "СВЯЗЬ TUYA"};
 
 static uint8_t uiMode = 0;       // 0 = главный экран, 1 = меню, 2 = изменение значения
 static uint8_t uiPage = 0;       // страница главного экрана
@@ -1823,6 +1860,8 @@ static int uiItemValue(uint8_t it) {
     case 6: return settings.kindleTemp;
     case 7: return settings.kindleHoldMin;
     case 8: return settings.kindleTimeMin;
+    case 9: return settings.extTemp;
+    case 10: return settings.extTimeMin;
     default: return 0;
   }
 }
@@ -1837,6 +1876,8 @@ static void uiItemRange(uint8_t it, int* lo, int* hi) {
     case 6: *lo = 30; *hi = 60; break;
     case 7: *lo = 1;  *hi = 10; break;
     case 8: *lo = 10; *hi = 60; break;
+    case 9: *lo = 30; *hi = 60; break;
+    case 10: *lo = 10; *hi = 240; break;
     default: *lo = 0; *hi = 1; break;
   }
 }
@@ -1852,6 +1893,8 @@ static void uiItemCommit(uint8_t it, int val) {
     case 6: settings.kindleTemp = constrain(val, 30, 60); break;
     case 7: settings.kindleHoldMin = constrain(val, 1, 10); break;
     case 8: settings.kindleTimeMin = constrain(val, 10, 60); break;
+    case 9: settings.extTemp = constrain(val, 30, 60); break;
+    case 10: settings.extTimeMin = constrain(val, 10, 240); break;
     default: return;
   }
   saveBoilerSettings();
@@ -1888,7 +1931,7 @@ static void uiHandle(int ev) {
   } else if (uiMode == 1) {
     if (ev == 1) uiItem = (uint8_t)((uiItem + UI_ITEM_COUNT - 1) % UI_ITEM_COUNT);
     else if (ev == 2) uiItem = (uint8_t)((uiItem + 1) % UI_ITEM_COUNT);
-    else if (ev == 3) { if (uiItem < 9) { uiEditVal = uiItemValue(uiItem); uiMode = 2; uiFromModePage = false; } }
+    else if (ev == 3) { if (uiItem < 11) { uiEditVal = uiItemValue(uiItem); uiMode = 2; uiFromModePage = false; } }
     else if (ev == 4) uiMode = 0;
   } else {
     int lo, hi;
@@ -1909,7 +1952,7 @@ static void uiValueText(char* out, size_t n, uint8_t it, int val) {
   if (it == 3) snprintf(out, n, "%s", MODE_NAMES[constrain(val, 0, MODE_COUNT - 1)]);
   else if (it == 4) snprintf(out, n, "%d %%", val);
   else if (it == 5) snprintf(out, n, "%s", val ? "ВКЛ" : "ВЫКЛ");
-  else if (it == 7 || it == 8) snprintf(out, n, "%d МИН", val);
+  else if (it == 7 || it == 8 || it == 10) snprintf(out, n, "%d МИН", val);
   else snprintf(out, n, "%d C", val);
 }
 
@@ -1968,7 +2011,7 @@ static void uiRender() {
     snprintf(a, sizeof(a), "%d %s", (int)uiItem + 1, UI_NAMES[uiItem]);
     lcdSetLine(0, a);
     if (uiMode == 1) {
-      if (uiItem == 9) {
+      if (uiItem == 11) {
         snprintf(b, sizeof(b), "%s", tuyaConnected ? "ПОДКЛЮЧЕНО" : "НЕТ СВЯЗИ");
         lcdSetLine(1, b);
       } else {

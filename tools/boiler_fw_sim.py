@@ -51,7 +51,8 @@ DP_NAMES = {101: "Работа наддува", 102: "Температура о�
             105: "Температура обратки", 106: "Температура дыма", 107: "Вентилятор, %", 108: "Насос",
             109: "Авария", 110: "Гистерезис аварии", 111: "Неисправность: подача", 112: "Неисправность: обратка",
             113: "Неисправность: дым", 114: "Нет Zero-Cross", 115: "Режим работы", 116: "Максимум вентилятора, %",
-            117: "Растопка: температура, °C", 118: "Растопка: удержание, мин", 119: "Растопка: время, мин"}
+            117: "Растопка: температура, °C", 118: "Растопка: удержание, мин", 119: "Растопка: время, мин",
+            120: "Тушение: температура, °C", 121: "Тушение: время, мин"}
 EV_BIND, EV_ACTIVATED, EV_CONNECTED, EV_DISCONNECTED, EV_TIME, EV_DP = 1, 2, 3, 4, 5, 6
 
 
@@ -598,7 +599,7 @@ td,th{padding:3px 8px;text-align:left;font-size:13px}table{border-collapse:colla
   <label class="chk"><input type="checkbox" data-f="lcd_gone"> дисплей отключён от I2C</label>
   <label class="chk"><input type="checkbox" data-f="cloud"> облако Tuya доступно</label></div>
  <div class="card"><h2>Облако Tuya (DP)</h2><table id="dps"></table>
-  <div class="cols" style="margin-top:8px"><div><label>DP</label><select class="num" id="dp_id"><option value="101">101 работа наддува</option><option value="102" selected>102 температура отопления</option><option value="103">103 старт насоса</option><option value="115">115 режим (0..4)</option><option value="116">116 максимум вентилятора</option><option value="110">110 гистерезис</option><option value="117">117 растопка: температура</option><option value="118">118 растопка: удержание, мин</option><option value="119">119 растопка: время, мин</option></select></div><div><label>Значение</label><input class="num" id="dp_v" type="number" value="70"></div></div>
+  <div class="cols" style="margin-top:8px"><div><label>DP</label><select class="num" id="dp_id"><option value="101">101 работа наддува</option><option value="102" selected>102 температура отопления</option><option value="103">103 старт насоса</option><option value="115">115 режим (0..4)</option><option value="116">116 максимум вентилятора</option><option value="110">110 гистерезис</option><option value="117">117 растопка: температура</option><option value="118">118 растопка: удержание, мин</option><option value="119">119 растопка: время, мин</option><option value="120">120 тушение: температура</option><option value="121">121 тушение: время, мин</option></select></div><div><label>Значение</label><input class="num" id="dp_v" type="number" value="70"></div></div>
   <button class="s" id="dp_send" style="margin-top:8px">Отправить в прошивку</button></div>
  <div class="card"><h2>Температуры вручную</h2>
   <label class="chk"><input type="checkbox" id="m_supply_on"> котёл (подача): <b id="m_supply_v"></b> °C</label>
@@ -1154,6 +1155,29 @@ def run_selftest(sketch):
     check(s.fw.var("boilerMode") == 1, "время растопки 15 минут: через 14 минут ещё идёт")
     s.advance(2 * 60)
     check(s.fw.var("boilerMode") == 4 and s.fw.var("kindleFailed"), "время растопки 15 минут: «РАСТОПКА НЕ УДАЛАСЬ»")
+    # настройки тушения: температура и время
+    s = fresh(); s.advance(8)
+    check((s.fw.var("extTemp"), s.fw.var("extTimeMin")) == (40, 120), "настройки тушения по умолчанию: 40 °C, 120 мин")
+    s.serial_in("stopset 50 10"); s.advance(2)
+    check((s.fw.var("extTemp"), s.fw.var("extTimeMin")) == (50, 10), "команда stopset 50 10")
+    s.serial_in("stopset 1 999"); s.advance(2)
+    check((s.fw.var("extTemp"), s.fw.var("extTimeMin")) == (30, 240), "значения ограничиваются диапазонами 30..60, 10..240")
+    s.fw.L.emu_tuya_dp(120, 55); s.fw.L.emu_tuya_dp(121, 15); s.advance(3)
+    check((s.fw.var("extTemp"), s.fw.var("extTimeMin")) == (55, 15) and (s.fw.dp(120)[0], s.fw.dp(121)[0]) == (55, 15), "из приложения (DP120, DP121) и обратно в приложение")
+    s.advance(3); s.boot(); s.advance(2)
+    check((s.fw.var("extTemp"), s.fw.var("extTimeMin")) == (55, 15), "настройки тушения сохранены во флеш")
+    s.serial_in("mode work"); s.manual["supply"] = 70.0; s.advance(5)
+    s.serial_in("mode stop"); s.advance(3)
+    s.manual["supply"] = 56.0; s.advance(10)
+    check(s.fw.var("boilerMode") == 2, "предел тушения 55 °C: при 56 °C тушение идёт")
+    s.manual["supply"] = 54.0; s.advance(6)
+    check(s.fw.var("boilerMode") == 4, "подача 54 °C <= 55 °C: ОТКЛЮЧЕНО")
+    s.serial_in("mode work"); s.manual["supply"] = 70.0; s.advance(5)
+    s.serial_in("mode stop"); s.advance(3)
+    s.advance(14 * 60)
+    check(s.fw.var("boilerMode") == 2 and s.fw.var("pumpState"), "время тушения 15 минут: через 14 минут идёт, насос включён")
+    s.advance(2 * 60)
+    check(s.fw.var("boilerMode") == 4, "через 15 минут ТУШЕНИЕ закончилось по времени: ОТКЛЮЧЕНО")
     # меню: пункты 7, 8, 9
     s = fresh(); s.advance(6)
     s.tap("enter")
@@ -1169,7 +1193,13 @@ def run_selftest(sketch):
     check(s.fw.var("kindleTimeMin") == 28, "меню: время растопки 28 мин")
     s.tap("down")
     t0, t1 = lcd_text(s.snapshot(False))
-    check(norm("10 СВЯЗЬ TUYA") in norm(t0) or norm("СВЯЗЬ TUYA") in norm(t0), "последний пункт: «%s» / «%s»" % (t0, t1))
+    check(norm("10 ТЕМП ТУШЕНИЯ") in norm(t0), "меню: «%s» / «%s»" % (t0, t1))
+    s.tap("down")
+    t0, t1 = lcd_text(s.snapshot(False))
+    check(norm("11 ВРЕМЯ ТУШЕНИЯ") in norm(t0), "меню: «%s» / «%s»" % (t0, t1))
+    s.tap("down")
+    t0, t1 = lcd_text(s.snapshot(False))
+    check(norm("СВЯЗЬ TUYA") in norm(t0) and s.fw.var("uiItem") == 11, "последний пункт: «%s» / «%s»" % (t0, t1))
     # быстрый рост: растопка сразу переходит в РАБОТУ при росте больше 10 °C
     s = fresh(); s.advance(8)
     s.manual["supply"] = 25.0; s.advance(5)

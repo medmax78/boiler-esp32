@@ -460,6 +460,15 @@ const int maxFanPower    = 100;
 #define MODE_COUNT       5
 static const char* const MODE_NAMES[MODE_COUNT] = {"РАБОТА", "РАСПАЛКА", "ТУШЕНИЕ", "ПЕРЕЗАПУСК", "ОТКЛЮЧЕНО"};
 
+// Ограничение по температуре дымовых газов: потолок оборотов вентилятора снижается пропорционально,
+// начиная с FLUE_MAX_TEMP - FLUE_SOFT_BAND, на FLUE_CAP_SLOPE % за каждый градус. При настройках
+// по умолчанию (150, 20, 3) потолок 100 % до 130 °C, 40 % при 150 °C, 25 % (минимум) от 155 °C.
+// Плавная характеристика не раскачивает регулирование, дым остаётся ниже 150 °C.
+#define FLUE_MAX_TEMP      150.0f
+#define FLUE_SOFT_BAND     20.0f
+#define FLUE_CAP_SLOPE     3.0f
+static int flueFanCap = 100;                        // текущий потолок оборотов по дыму, %
+
 #define KINDLE_FAN_POWER   50                       // мощность вентилятора при распалке, %
 #define KINDLE_EXIT_TEMP   40                       // распалка заканчивается при подаче >= этой температуры
 #define KINDLE_TIMEOUT_MS  (30UL * 60UL * 1000UL)   // или по истечении этого времени
@@ -1171,7 +1180,28 @@ void pollSensorsNonBlocking() {
 
 }
 
+// Потолок оборотов по температуре дыма. Вызывается из controlBoiler() каждые 2 с.
+static void updateFlueFanCap() {
+  int old = flueFanCap;
+  if (flueSensorOk) {
+    float over = tempFlue - (FLUE_MAX_TEMP - FLUE_SOFT_BAND);
+    int target = (over <= 0.0f) ? 100 : (int)(100.0f - FLUE_CAP_SLOPE * over);
+    target = constrain(target, minFanPower, 100);
+    if (target < flueFanCap) flueFanCap = target;               // снижаем сразу
+    else flueFanCap = (flueFanCap + 2 < target) ? flueFanCap + 2 : target;  // возвращаем не быстрее 2 % за 2 с
+  } else if (flueFanCap < 100) {
+    flueFanCap++;       // термопара не работает: потолок медленно возвращается к 100 %
+  }
+  if (flueFanCap != old && (flueFanCap == 100 || old == 100 || (flueFanCap / 10) != (old / 10))) {
+    char b[128];
+    snprintf(b, sizeof(b), "[FLUE] Дым %.0f °C: потолок вентилятора %d %%\n", tempFlue, flueFanCap);
+    Serial.print(b);
+  }
+}
+
 void controlBoiler() {
+  updateFlueFanCap();
+  const int fanLimit = (settings.fanMax < flueFanCap) ? settings.fanMax : flueFanCap;
   // Перегрев: включается при подаче >= уставка + 10 °C или выше 99 °C, снимается только
   // при остывании до T <= (уставка + 10) - гистерезис.
   if (supplySensorOk) {
@@ -1278,7 +1308,7 @@ void controlBoiler() {
   }
 
   if (boilerMode == MODE_KINDLE) {
-    currentFanPower = (KINDLE_FAN_POWER < settings.fanMax) ? KINDLE_FAN_POWER : settings.fanMax;
+    currentFanPower = (KINDLE_FAN_POWER < fanLimit) ? KINDLE_FAN_POWER : fanLimit;
     setFanDimmer(true, currentFanPower);
     isPurging = false;
     return;
@@ -1293,7 +1323,7 @@ void controlBoiler() {
 
     if (isPurging) {
       if (now - lastPurgeTime < 15000UL) {
-        currentFanPower = (40 < settings.fanMax) ? 40 : settings.fanMax;
+        currentFanPower = (40 < fanLimit) ? 40 : fanLimit;
         setFanDimmer(true, currentFanPower);
       } else {
         isPurging = false;
@@ -1310,9 +1340,9 @@ void controlBoiler() {
   isPurging = false;
   float error = (float)settings.targetTemp - tempSupply;
   if (error >= 10.0f) {
-    currentFanPower = settings.fanMax;
+    currentFanPower = fanLimit;
   } else {
-    currentFanPower = map((int)(error * 10.0f), 0, 100, minFanPower, (settings.fanMax > minFanPower) ? settings.fanMax : minFanPower);
+    currentFanPower = map((int)(error * 10.0f), 0, 100, minFanPower, (fanLimit > minFanPower) ? fanLimit : minFanPower);
   }
   setFanDimmer(true, currentFanPower);
 }

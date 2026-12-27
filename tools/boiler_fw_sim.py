@@ -980,6 +980,35 @@ def run_selftest(sketch):
     check(s.fw.var("fanMax") == 90, "меню: максимум вентилятора уменьшен до 90 %%")
     t0, t1 = lcd_text(s.snapshot(False))
     check("90" in t1, "экран меню: «%s» / «%s»" % (t0, t1))
+    # ограничение по температуре дыма
+    s = fresh(); s.advance(8)
+    s.manual["flue"] = 200.0
+    s.advance(6)
+    v = s.fw.vars()
+    check(v["flueFanCap"] == 25 and v["currentFanPower"] == 25, "дым 200 °C: потолок вентилятора сразу падает до минимума 25 %%, команда %d %%" % v["currentFanPower"])
+    s.manual["flue"] = 145.0
+    s.advance(60)
+    check(abs(s.fw.var("flueFanCap") - 55) <= 3 and s.fw.var("currentFanPower") == s.fw.var("flueFanCap"), "дым 145 °C: потолок %d %% (по характеристике 55 %%)" % s.fw.var("flueFanCap"))
+    s.manual["flue"] = 150.0
+    s.advance(10)
+    check(s.fw.var("flueFanCap") <= 40, "дым 150 °C: потолок не выше 40 %%")
+    s.manual["flue"] = 120.0
+    s.advance(20)
+    check(25 < s.fw.var("flueFanCap") < 100, "дым 120 °C: потолок возвращается постепенно (%d %%)" % s.fw.var("flueFanCap"))
+    s.advance(120)
+    check(s.fw.var("flueFanCap") == 100, "потолок вернулся к 100 %%")
+    s.manual["flue"] = 200.0; s.advance(6)
+    s.faults["flue"] = True; s.manual["flue"] = None; s.advance(120)
+    check(s.fw.var("flueFanCap") > 25 and not s.fw.var("alarmActive"), "обрыв термопары: потолок не залипает (%d %%), котёл работает" % s.fw.var("flueFanCap"))
+    s.faults["flue"] = False
+    # замкнутый контур: холодный пуск при ограничении дыма
+    s = fresh(); s.speed = 60.0
+    peak = 0.0
+    for _ in range(40):
+        s.advance(30)
+        peak = max(peak, s.plant.flue)
+    check(peak < 160 and s.plant.flue < 150, "холодный пуск: дым максимум %.0f °C, через 20 минут %.0f °C (предел 150)" % (peak, s.plant.flue))
+    check(s.plant.tb > 40, "котёл при этом греется: подача %.1f °C за 20 минут" % s.plant.tb)
     # режимы работы
     s = fresh(); s.advance(8)
     s.serial_in("mode kindle"); s.advance(1)

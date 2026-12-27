@@ -291,7 +291,7 @@ class Plant:
         q_rad = p["load_kw"] * max(0.0, self.ts - p["room"]) / max(1.0, 70.0 - p["room"])
         self.tb += (p["eta"] * p_fire - q_tr - q_loss) * dt / cb
         self.ts += (q_tr - q_rad) * dt / cs
-        flue_t = p["ambient"] + ((40.0 + 220.0 * self.fire) if self.fire > 0.02 else 0.0)
+        flue_t = p["ambient"] + ((25.0 + 150.0 * self.fire) if self.fire > 0.02 else 0.0)
         self.flue += (flue_t - self.flue) * dt / 30.0
 
 

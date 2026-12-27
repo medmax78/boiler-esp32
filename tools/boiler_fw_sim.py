@@ -570,6 +570,10 @@ td,th{padding:3px 8px;text-align:left;font-size:13px}table{border-collapse:colla
  <div class="card"><h2>Режим работы</h2><div style="display:flex;gap:6px;flex-wrap:wrap">
   <button class="s" data-mode="work">Работа</button><button class="s" data-mode="kindle">Распалка</button><button class="s" data-mode="stop">Тушение</button><button class="s" data-mode="restart">Перезапуск</button><button class="s" data-mode="off">Отключено</button></div>
   <div style="color:var(--mut);font-size:12px;margin-top:6px">То же, что команда COM «mode …», пункт меню «РЕЖИМ» и DP115 из приложения.</div></div>
+ <div class="card"><h2>Ограничения вентилятора</h2>
+  <div class="kv" style="margin-bottom:8px"><div>Потолок по дыму (при &gt; 130 °C)</div><div id="cap_flue"></div><div>Максимум (пункт меню 5, DP116)</div><div id="cap_max"></div><div>Действует</div><div id="cap_eff"></div></div>
+  <label>Максимум вентилятора: <b id="fm_v"></b> %</label><input type="range" id="fm" min="30" max="100" step="1" value="100">
+  <div style="color:var(--mut);font-size:12px;margin-top:6px">Ползунок отправляет прошивке команду <code>fanmax N</code>. Потолок по дыму прошивка считает сама: 100 % до 130 °C, 40 % при 150 °C, 25 % от 155 °C. Задайте температуру дыма ползунком «Температуры вручную».</div></div>
  <div class="card"><h2>Неисправности и обстоятельства</h2>
   <label class="chk"><input type="checkbox" data-f="supply"> обрыв DS18B20 подачи</label>
   <label class="chk"><input type="checkbox" data-f="ret"> обрыв DS18B20 обратки</label>
@@ -625,6 +629,7 @@ $('#dp_send').onclick=()=>api('/api/dp',{id:+$('#dp_id').value,value:+$('#dp_v')
 for(const n of ['supply','flue']){const on=$('#m_'+n+'_on'),sl=$('#m_'+n);
  const send=()=>{$('#m_'+n+'_v').textContent=sl.value;api('/api/manual',{name:n,value:on.checked?+sl.value:null})};
  on.onchange=send;sl.oninput=()=>{if(on.checked)send();else $('#m_'+n+'_v').textContent=sl.value};$('#m_'+n+'_v').textContent=sl.value;}
+$('#fm').oninput=()=>{$('#fm_v').textContent=$('#fm').value;api('/api/serial_in',{text:'fanmax '+$('#fm').value})};
 const keymap={ArrowUp:'up',ArrowDown:'down',Enter:'enter',Escape:'exit'};
 function press(b,d){api('/api/btn',{btn:b,down:d});document.querySelector('[data-b='+b+']').classList.toggle('on',d);}
 document.querySelectorAll('.btn').forEach(el=>{const b=el.dataset.b;
@@ -659,6 +664,7 @@ function render(s){
   ['Меню (uiMode / пункт)',v.uiMode+' / '+(v.uiItem+1)],
   ['Tuya',v.tuyaConnected?'подключено':(v.tuyaInitialized?'нет связи':'не запущено')],
   ['Уставки',v.targetTemp+' / '+v.pumpStartTemp+' / '+v.alarmHysteresis+' / макс. вент. '+v.fanMax+' %'],
+  ['Потолок вентилятора: дым / максимум',v.flueFanCap+' % / '+v.fanMax+' %'],
   ['Горение / топливо',(t.fire*100).toFixed(0)+' % / '+t.fuel.toFixed(1)+' кг']
  ].map(r=>'<div>'+r[0]+'</div><div>'+r[1]+'</div>').join('');
  const P=s.pwr,miss=P.cycles?(100*P.missed/P.cycles):0;
@@ -672,6 +678,8 @@ function render(s){
  for(const k of ['cost_pm','i2c_overhead','min_gate_us']){$('#h_'+k).textContent=s.hw[k];const el=document.querySelector('[data-h='+k+']');if(document.activeElement!==el)el.value=s.hw[k];}
  for(const k of ['zc_period','lcd_addr']){const el=document.querySelector('[data-hs='+k+']');if(document.activeElement!==el)el.value=s.hw[k];}
  for(const n of ['supply','flue']){const on=$('#m_'+n+'_on');if(document.activeElement!==on&&document.activeElement!==$('#m_'+n)){on.checked=s.manual[n]!==null;if(s.manual[n]!==null){$('#m_'+n).value=s.manual[n];$('#m_'+n+'_v').textContent=s.manual[n];}}}
+ $('#cap_flue').textContent=v.flueFanCap+' %';$('#cap_max').textContent=v.fanMax+' %';$('#cap_eff').textContent=Math.min(v.flueFanCap,v.fanMax)+' %'+(v.flueFanCap<100?' (ограничено дымом)':v.fanMax<100?' (ограничено максимумом)':'');
+ if(document.activeElement!==$('#fm')){$('#fm').value=v.fanMax;$('#fm_v').textContent=v.fanMax;}
  if(s.hist)drawCharts(s);
 }
 let serNext=0;

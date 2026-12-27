@@ -1,4 +1,4 @@
-// Version 1.0.1
+// Version 1.0.2
 // История версий: CHANGELOG.md в репозитории. При каждом изменении прошивки увеличивайте номер ниже.
 #include <stdint.h>
 #include <stddef.h>
@@ -36,7 +36,7 @@
 #define TUYA_DEVICE_UUID  "YOUR_DEVICE_UUID"
 #define TUYA_DEVICE_AUTH  "YOUR_DEVICE_AUTH_KEY"
 #ifndef PROJECT_VERSION
-#define PROJECT_VERSION "1.0.1"   // Version 1.0.1
+#define PROJECT_VERSION "1.0.2"   // Version 1.0.2
 #endif
 
 // ==========================================
@@ -448,7 +448,7 @@ BoilerSettings settings = {
 // Авария перегрева: подача >= уставка + ALARM_OVER_SETPOINT или выше ALARM_ABS_MAX_TEMP
 #define ALARM_OVER_SETPOINT  10
 #define ALARM_ABS_MAX_TEMP   99.0f
-const int minFanPower    = 25;
+const int minFanPower    = 5;     // минимальная мощность вентилятора в работе, %
 const int maxFanPower    = 100;
 
 // ------------------------------------------
@@ -464,7 +464,7 @@ static const char* const MODE_NAMES[MODE_COUNT] = {"РАБОТА", "РАСПАЛ
 
 // Ограничение по температуре дымовых газов: потолок оборотов вентилятора снижается пропорционально,
 // начиная с FLUE_MAX_TEMP - FLUE_SOFT_BAND, на FLUE_CAP_SLOPE % за каждый градус. При настройках
-// по умолчанию (150, 20, 3) потолок 100 % до 130 °C, 40 % при 150 °C, 25 % (минимум) от 155 °C.
+// по умолчанию (150, 20, 3) потолок 100 % до 130 °C, 40 % при 150 °C, 5 % (минимум) от 162 °C.
 // Плавная характеристика не раскачивает регулирование, дым остаётся ниже 150 °C.
 #define FLUE_MAX_TEMP      150.0f
 #define FLUE_SOFT_BAND     20.0f

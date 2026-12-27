@@ -585,7 +585,7 @@ td,th{padding:3px 8px;text-align:left;font-size:13px}table{border-collapse:colla
  <div class="card"><h2>Ограничения вентилятора</h2>
   <div class="kv" style="margin-bottom:8px"><div>Потолок по дыму (при &gt; 130 °C)</div><div id="cap_flue"></div><div>Максимум (пункт меню 5, DP116)</div><div id="cap_max"></div><div>Действует</div><div id="cap_eff"></div></div>
   <label>Максимум вентилятора: <b id="fm_v"></b> %</label><input type="range" id="fm" min="30" max="100" step="1" value="100">
-  <div style="color:var(--mut);font-size:12px;margin-top:6px">Ползунок отправляет прошивке команду <code>fanmax N</code>. Потолок по дыму прошивка считает сама: 100 % до 130 °C, 40 % при 150 °C, 25 % от 155 °C. Задайте температуру дыма ползунком «Температуры вручную».</div></div>
+  <div style="color:var(--mut);font-size:12px;margin-top:6px">Ползунок отправляет прошивке команду <code>fanmax N</code>. Потолок по дыму прошивка считает сама: 100 % до 130 °C, 40 % при 150 °C, 5 % от 162 °C. Задайте температуру дыма ползунком «Температуры вручную».</div></div>
  <div class="card"><h2>Неисправности и обстоятельства</h2>
   <label class="chk"><input type="checkbox" data-f="supply"> обрыв DS18B20 подачи</label>
   <label class="chk"><input type="checkbox" data-f="ret"> обрыв DS18B20 обратки</label>
@@ -862,7 +862,7 @@ def run_selftest(sketch):
     v = s.fw.vars()
     exp = nominal_conduction(int(v["dimTargetPower"])) * 100
     miss = 100.0 * s.pwr["missed"] / max(1, s.pwr["n"])
-    check(v["currentFanPower"] in (62, 63), "ошибка 5 °C: команда вентилятору %d %%" % v["currentFanPower"])
+    check(v["currentFanPower"] in (52, 53), "ошибка 5 °C: команда вентилятору %d %%" % v["currentFanPower"])
     check(abs(s.fan_eff * 100 - exp) < 12, "мощность на нагрузке %.0f %% (по формуле %.0f %%)" % (s.fan_eff * 100, exp))
     print("       пропущено импульсов симистора: %.1f %% полупериодов (блокирующее чтение 1-Wire)" % miss)
     check(miss < 15, "пропусков импульсов симистора меньше 15 %%")
@@ -1006,7 +1006,7 @@ def run_selftest(sketch):
     s.manual["flue"] = 200.0
     s.advance(6)
     v = s.fw.vars()
-    check(v["flueFanCap"] == 25 and v["currentFanPower"] == 25, "дым 200 °C: потолок вентилятора сразу падает до минимума 25 %%, команда %d %%" % v["currentFanPower"])
+    check(v["flueFanCap"] == 5 and v["currentFanPower"] == 5, "дым 200 °C: потолок вентилятора сразу падает до минимума 5 %%, команда %d %%" % v["currentFanPower"])
     s.manual["flue"] = 145.0
     s.advance(60)
     check(abs(s.fw.var("flueFanCap") - 55) <= 3 and s.fw.var("currentFanPower") == s.fw.var("flueFanCap"), "дым 145 °C: потолок %d %% (по характеристике 55 %%)" % s.fw.var("flueFanCap"))
@@ -1015,12 +1015,12 @@ def run_selftest(sketch):
     check(s.fw.var("flueFanCap") <= 40, "дым 150 °C: потолок не выше 40 %%")
     s.manual["flue"] = 120.0
     s.advance(20)
-    check(25 < s.fw.var("flueFanCap") < 100, "дым 120 °C: потолок возвращается постепенно (%d %%)" % s.fw.var("flueFanCap"))
+    check(5 < s.fw.var("flueFanCap") < 100, "дым 120 °C: потолок возвращается постепенно (%d %%)" % s.fw.var("flueFanCap"))
     s.advance(120)
     check(s.fw.var("flueFanCap") == 100, "потолок вернулся к 100 %%")
     s.manual["flue"] = 200.0; s.advance(6)
     s.faults["flue"] = True; s.manual["flue"] = None; s.advance(120)
-    check(s.fw.var("flueFanCap") > 25 and not s.fw.var("alarmActive"), "обрыв термопары: потолок не залипает (%d %%), котёл работает" % s.fw.var("flueFanCap"))
+    check(s.fw.var("flueFanCap") > 5 and not s.fw.var("alarmActive"), "обрыв термопары: потолок не залипает (%d %%), котёл работает" % s.fw.var("flueFanCap"))
     s.faults["flue"] = False
     # замкнутый контур: холодный пуск при ограничении дыма
     s = fresh(); s.speed = 60.0

@@ -1,4 +1,4 @@
-// Version 1.0.5
+// Version 1.0.6
 // История версий: CHANGELOG.md в репозитории. При каждом изменении прошивки увеличивайте номер ниже.
 #include <stdint.h>
 #include <stddef.h>
@@ -36,7 +36,7 @@
 #define TUYA_DEVICE_UUID  "YOUR_DEVICE_UUID"
 #define TUYA_DEVICE_AUTH  "YOUR_DEVICE_AUTH_KEY"
 #ifndef PROJECT_VERSION
-#define PROJECT_VERSION "1.0.5"   // Version 1.0.5
+#define PROJECT_VERSION "1.0.6"   // Version 1.0.6
 #endif
 
 // ==========================================
@@ -499,6 +499,12 @@ static unsigned long kindleHotSinceMs = 0;           // с какого моме
 #define EXTINCT_TIME_MS      (60UL * 60UL * 1000UL)     // и не поднимается выше этого значения 60 минут (время погасания)
 static unsigned long extinctLowSinceMs = 0;          // с какого момента подача ниже порога гашения (0 = нет)
 static bool burnedOut = false;                       // котёл погас: «ГАШЕНИЕ» на дисплее до смены режима
+// Автоопределение растопки: в режиме ОТКЛЮЧЕНО, если подача выросла на 10 °C за 2 минуты, включается РАСТОПКА.
+#define AUTOIGN_RISE         10.0f
+#define AUTOIGN_SAMPLES      60                      // 60 отсчётов по 2 с = 2 минуты
+#define AUTOIGN_CONFIRM      3                       // условие должно держаться 3 цикла (6 с), одиночный сбой датчика не считается
+static float igHist[AUTOIGN_SAMPLES];
+static uint8_t igCount = 0, igHead = 0, igHits = 0;
 static bool kindleFailed = false;                    // растопка не удалась (сообщение на дисплее до смены режима)
 
 float tempSupply      = 20.0f;
@@ -712,7 +718,10 @@ void loadBoilerSettings() {
   Serial.println("[KV] tal_kv.h не найден: сохранение во флеш недоступно, значения по умолчанию");
 #endif
 
-  boilerMode = settings.boilerEnabled ? MODE_WORK : MODE_OFF;
+  // После включения питания котёл всегда ОТКЛЮЧЕН и ждёт, пока пользователь выберет режим
+  // (меню, страница РЕЖИМ, команда COM или приложение). Защиты при этом работают.
+  boilerMode = MODE_OFF;
+  settings.boilerEnabled = false;
   modeStartMs = millis();
 
   char buf[192];
@@ -881,6 +890,7 @@ void setBoilerMode(uint8_t m, const char* why) {
   kindleFailed = false;
   burnedOut = false;
   extinctLowSinceMs = 0;
+  igCount = 0; igHead = 0; igHits = 0;
   fanUserOff = false;
   supervision = false;
   pidReset = true;
@@ -1340,6 +1350,29 @@ void controlBoiler() {
         kindleFailed = true;
         Serial.println("[MODE] РАСТОПКА НЕ УДАЛАСЬ: подача не удержалась выше предела 2 минуты за 30 минут. Начните растопку сначала.");
       }
+    } else if (boilerMode == MODE_OFF) {
+      // Ожидание выбора режима: быстрый рост температуры значит, что котёл растопили вручную
+      if (supplySensorOk) {
+        float lowest = tempSupply;
+        for (uint8_t i = 0; i < igCount; i++) if (igHist[i] < lowest) lowest = igHist[i];
+        if (igCount >= 5 && tempSupply - lowest >= AUTOIGN_RISE) {
+          if (++igHits >= AUTOIGN_CONFIRM) {
+            char b[96];
+            snprintf(b, sizeof(b), "[MODE] Подача выросла на %.0f °C за 2 минуты (%.1f -> %.1f °C)\n", AUTOIGN_RISE, lowest, tempSupply);
+            Serial.print(b);
+            setBoilerMode(MODE_KINDLE, "растопка определена по росту температуры");
+          }
+        } else {
+          igHits = 0;
+        }
+        if (boilerMode == MODE_OFF) {
+          igHist[igHead] = tempSupply;
+          igHead = (uint8_t)((igHead + 1) % AUTOIGN_SAMPLES);
+          if (igCount < AUTOIGN_SAMPLES) igCount++;
+        }
+      } else {
+        igCount = 0; igHead = 0; igHits = 0;
+      }
     } else if (boilerMode == MODE_WORK) {
       // Гашение: подача на 2 °C ниже предела погасания и не поднимается выше 60 минут
       if (supplySensorOk && tempSupply < (float)(KINDLE_EXIT_TEMP - EXTINCT_DELTA)) {
@@ -1699,6 +1732,7 @@ static uint8_t uiMode = 0;       // 0 = главный экран, 1 = меню,
 static uint8_t uiPage = 0;       // страница главного экрана
 static uint8_t uiItem = 0;
 static int     uiEditVal = 0;
+static bool    uiFromModePage = false;   // выбор режима начат со страницы РЕЖИМ главного экрана
 static unsigned long uiLastActMs = 0, uiLastDrawMs = 0;
 static bool    uiBtnRaw[4] = {true, true, true, true};
 static bool    uiBtnState[4] = {true, true, true, true};
@@ -1762,20 +1796,24 @@ static void uiHandle(int ev) {
   if (uiMode == 0) {
     if (ev == 1) uiPage = (uint8_t)((uiPage + 2) % 3);
     else if (ev == 2) uiPage = (uint8_t)((uiPage + 1) % 3);
-    else if (ev == 3) { uiMode = 1; uiItem = 0; }
+    else if (ev == 3) {
+      if (uiPage == 2) {       // ВВОД на странице РЕЖИМ: сразу выбор режима работы
+        uiItem = 3; uiEditVal = boilerMode; uiMode = 2; uiFromModePage = true;
+      } else { uiMode = 1; uiItem = 0; uiFromModePage = false; }
+    }
     else if (ev == 4) uiPage = 0;
   } else if (uiMode == 1) {
     if (ev == 1) uiItem = (uint8_t)((uiItem + UI_ITEM_COUNT - 1) % UI_ITEM_COUNT);
     else if (ev == 2) uiItem = (uint8_t)((uiItem + 1) % UI_ITEM_COUNT);
-    else if (ev == 3) { if (uiItem < 6) { uiEditVal = uiItemValue(uiItem); uiMode = 2; } }
+    else if (ev == 3) { if (uiItem < 6) { uiEditVal = uiItemValue(uiItem); uiMode = 2; uiFromModePage = false; } }
     else if (ev == 4) uiMode = 0;
   } else {
     int lo, hi;
     uiItemRange(uiItem, &lo, &hi);
     if (ev == 1) uiEditVal = (uiEditVal < hi) ? uiEditVal + 1 : hi;
     else if (ev == 2) uiEditVal = (uiEditVal > lo) ? uiEditVal - 1 : lo;
-    else if (ev == 3) { uiItemCommit(uiItem, uiEditVal); uiMode = 1; }
-    else if (ev == 4) uiMode = 1;
+    else if (ev == 3) { uiItemCommit(uiItem, uiEditVal); uiMode = uiFromModePage ? 0 : 1; uiFromModePage = false; }
+    else if (ev == 4) { uiMode = uiFromModePage ? 0 : 1; uiFromModePage = false; }
   }
 }
 
@@ -1792,7 +1830,7 @@ static void uiValueText(char* out, size_t n, uint8_t it, int val) {
 }
 
 static void uiRender() {
-  char a[64], b[64], t1[16];
+  char a[64], b[64], t1[16], r0[16] = "", r1[16] = "";
   if (uiMode == 0) {
     if (alarmActive) {
       uiFmtTemp(t1, sizeof(t1), tempSupply, supplySensorOk);
@@ -1813,10 +1851,18 @@ static void uiRender() {
       snprintf(a, sizeof(a), "РАСТОПКА");
       snprintf(b, sizeof(b), "НЕ УДАЛАСЬ");
     } else if (uiPage == 0) {
-      uiFmtTemp(t1, sizeof(t1), tempSupply, supplySensorOk);
-      snprintf(a, sizeof(a), "КОТЕЛ %s C", t1);
-      if (fanUserOff) snprintf(b, sizeof(b), "SET:%2d ВЕНТ ВЫКЛ", settings.targetTemp);
-      else snprintf(b, sizeof(b), "SET:%2d ВЕНТ%3d%%", settings.targetTemp, currentFanPower);
+      // 65C   31.5 C  40%      уставка, подача, вентилятор
+      // РАСТОПКА        146C   режим, температура дыма
+      char tg[8], su[12];
+      snprintf(tg, sizeof(tg), "%dC", settings.targetTemp);
+      if (supplySensorOk) snprintf(su, sizeof(su), "%.1f C", tempSupply);
+      else snprintf(su, sizeof(su), "--.- C");
+      snprintf(a, sizeof(a), "%-6s%s", tg, su);
+      if (fanUserOff) snprintf(r0, sizeof(r0), "ВЫКЛ");
+      else snprintf(r0, sizeof(r0), "%3d%%", currentFanPower);
+      snprintf(b, sizeof(b), "%s", (boilerMode == MODE_WORK && supervision) ? "КОНТРОЛЬ" : MODE_NAMES[boilerMode]);
+      if (flueSensorOk) snprintf(r1, sizeof(r1), "%3.0fC", tempFlue);
+      else snprintf(r1, sizeof(r1), "---C");
     } else if (uiPage == 2) {
       snprintf(a, sizeof(a), "РЕЖИМ");
       if (boilerMode == MODE_WORK && fanUserOff) snprintf(b, sizeof(b), "РАБОТА ВЕНТ ВЫКЛ");
@@ -1831,6 +1877,8 @@ static void uiRender() {
     }
     lcdSetLine(0, a);
     lcdSetLine(1, b);
+    if (r0[0]) lcdPutUtf8(0, 12, r0);
+    if (r1[0]) lcdPutUtf8(1, 12, r1);
   } else {
     char v[32];
     snprintf(a, sizeof(a), "%d %s", (int)uiItem + 1, UI_NAMES[uiItem]);

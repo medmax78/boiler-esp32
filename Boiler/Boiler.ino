@@ -80,6 +80,7 @@ static_assert(PAIR_BTN_PIN < 34 || PAIR_BTN_PIN > 39,
 #define DPID_PUMP_STATE   108 // Bool (Report Only) - Статус насоса
 #define DPID_ALARM        109 // Bool (Report Only) - Авария перегрева
 #define DPID_MODE         115 // Value (Send and Report) - Режим: 0 работа, 1 распалка, 2 тушение, 3 перезапуск, 4 отключено
+#define DPID_FAN_MAX      116 // Value (Send and Report) - Максимальная мощность вентилятора, % (30..100)
 #define DPID_ALARM_HYST   110 // Value (Send and Report) - Гистерезис аварии, °C (сброс при T <= предел аварии - гистерезис)
 #define DPID_FAULT_SUPPLY 111 // Bool (Report Only) - Неисправность датчика подачи (обрыв/CRC/нет датчика)
 #define DPID_FAULT_RETURN 112 // Bool (Report Only) - Неисправность датчика обратки
@@ -431,13 +432,15 @@ struct BoilerSettings {
   int targetTemp;
   int pumpStartTemp;
   int alarmHysteresis;
+  int fanMax;          // ограничение максимальной мощности вентилятора, % (30..100)
 };
 
 BoilerSettings settings = {
   .boilerEnabled = true,
   .targetTemp    = 65,
   .pumpStartTemp = 45,
-  .alarmHysteresis = 8
+  .alarmHysteresis = 8,
+  .fanMax        = 100
 };
 
 // Авария перегрева: подача >= уставка + ALARM_OVER_SETPOINT или выше ALARM_ABS_MAX_TEMP
@@ -621,7 +624,7 @@ void serviceZeroCrossWatchdog() {
 struct StoredSettings {
   uint16_t magic;
   uint8_t  boilerEnabled;
-  uint8_t  reserved;
+  uint8_t  fanMax;     // раньше было reserved = 0: ноль означает «не задано», берётся 100 %
   int16_t  targetTemp;
   int16_t  pumpStartTemp;
   int16_t  alarmHyst;
@@ -646,6 +649,7 @@ void loadBoilerSettings() {
   settings.targetTemp    = 65;
   settings.pumpStartTemp = 45;
   settings.alarmHysteresis = 8;
+  settings.fanMax = 100;
 
 #if defined(BOILER_HAS_KV)
   uint8_t* data = NULL;
@@ -660,6 +664,7 @@ void loadBoilerSettings() {
       settings.targetTemp    = constrain((int)st.targetTemp, 45, 85);
       settings.pumpStartTemp = constrain((int)st.pumpStartTemp, 30, 65);
       settings.alarmHysteresis = constrain((int)st.alarmHyst, 2, 20);
+      settings.fanMax = (st.fanMax == 0) ? 100 : constrain((int)st.fanMax, 30, 100);
       Serial.println("[KV] Уставки прочитаны из флеш-памяти");
     } else {
       Serial.println("[KV] Данные повреждены, значения по умолчанию");
@@ -690,6 +695,7 @@ static void flushBoilerSettings() {
   memset(&st, 0, sizeof(st));
   st.magic         = SETTINGS_MAGIC;
   st.boilerEnabled = settings.boilerEnabled ? 1 : 0;
+  st.fanMax        = (uint8_t)settings.fanMax;
   st.targetTemp    = (int16_t)settings.targetTemp;
   st.pumpStartTemp = (int16_t)settings.pumpStartTemp;
   st.alarmHyst     = (int16_t)settings.alarmHysteresis;
@@ -813,6 +819,7 @@ void sendTelemetryToTuya() {
 
   TuyaIoT.write(DPID_POWER,       (bool)(boilerMode != MODE_OFF));
   TuyaIoT.write(DPID_MODE,        (int)boilerMode);
+  TuyaIoT.write(DPID_FAN_MAX,     (int)settings.fanMax);
   TuyaIoT.write(DPID_TARGET_TEMP, (int)settings.targetTemp);
   TuyaIoT.write(DPID_PUMP_TEMP,   (int)settings.pumpStartTemp);
   TuyaIoT.write(DPID_TEMP_SUPPLY, (int)round(tempSupply));
@@ -865,6 +872,9 @@ void applyDpValue(int dpid, int value) {
   } else if (dpid == DPID_PUMP_TEMP) {
     settings.pumpStartTemp = constrain(value, 30, 65);
     changed = true;
+  } else if (dpid == DPID_FAN_MAX) {
+    settings.fanMax = constrain(value, 30, 100);
+    changed = true;
   } else if (dpid == DPID_ALARM_HYST) {
     settings.alarmHysteresis = constrain(value, 2, 20);
     changed = true;
@@ -902,7 +912,7 @@ void tuyaIoTEventCallback(tuya_event_msg_t *event) {
       uint16_t dpNum = TuyaIoT.eventGetDpNum(event);
       for (uint16_t i = 0; i < dpNum; i++) {
         uint8_t dpid = TuyaIoT.eventGetDpId(event, i);
-        if (dpid == DPID_POWER || dpid == DPID_MODE || dpid == DPID_TARGET_TEMP || dpid == DPID_PUMP_TEMP || dpid == DPID_ALARM_HYST) {
+        if (dpid == DPID_POWER || dpid == DPID_MODE || dpid == DPID_FAN_MAX || dpid == DPID_TARGET_TEMP || dpid == DPID_PUMP_TEMP || dpid == DPID_ALARM_HYST) {
           int value = 0;
           TuyaIoT.read(event, dpid, value);
           applyDpValue(dpid, value);
@@ -954,6 +964,7 @@ void printDebugHelp() {
   Serial.println("  set <target> <pump>- задать целевую T (45..85) и старт насоса (30..65)");
   Serial.println("  hyst <2..20>       - гистерезис аварии: сброс при T <= (уставка + 10) - значение");
   Serial.println("  dbg <0|1>          - выключить/включить подробный лог цикла");
+  Serial.println("  fanmax <30..100>   - ограничение максимальной мощности вентилятора, %");
   Serial.println("  lcd                - состояние ЖК-дисплея 1602 и меню");
   Serial.println("  mode <0..4|work|kindle|stop|restart|off> - режим: работа, распалка, тушение, перезапуск, отключено");
   Serial.println("====================================\n");
@@ -1052,6 +1063,13 @@ void handleSerialCommand(char* line) {
     if (m < 0) Serial.println("[COM] Формат: mode <0..4|work|kindle|stop|restart|off>");
     else if ((uint8_t)m == boilerMode) Serial.println("[COM] Этот режим уже включён");
     else setBoilerMode((uint8_t)m, "команда COM");
+  } else if (strncmp(line, "fanmax ", 7) == 0) {
+    settings.fanMax = constrain(atoi(line + 7), 30, 100);
+    saveBoilerSettings();
+    sendTelemetryToTuya();
+    char fb[96];
+    snprintf(fb, sizeof(fb), "[COM] Максимум вентилятора: %d %%\n", settings.fanMax);
+    Serial.print(fb);
   } else if (strncmp(line, "dbg ", 4) == 0) {
     verboseDebug = (atoi(line + 4) != 0);
     Serial.println(verboseDebug ? "[COM] Подробный лог: ВКЛ" : "[COM] Подробный лог: ВЫКЛ");
@@ -1260,7 +1278,7 @@ void controlBoiler() {
   }
 
   if (boilerMode == MODE_KINDLE) {
-    currentFanPower = KINDLE_FAN_POWER;
+    currentFanPower = (KINDLE_FAN_POWER < settings.fanMax) ? KINDLE_FAN_POWER : settings.fanMax;
     setFanDimmer(true, currentFanPower);
     isPurging = false;
     return;
@@ -1275,7 +1293,7 @@ void controlBoiler() {
 
     if (isPurging) {
       if (now - lastPurgeTime < 15000UL) {
-        currentFanPower = 40;
+        currentFanPower = (40 < settings.fanMax) ? 40 : settings.fanMax;
         setFanDimmer(true, currentFanPower);
       } else {
         isPurging = false;
@@ -1292,9 +1310,9 @@ void controlBoiler() {
   isPurging = false;
   float error = (float)settings.targetTemp - tempSupply;
   if (error >= 10.0f) {
-    currentFanPower = maxFanPower;
+    currentFanPower = settings.fanMax;
   } else {
-    currentFanPower = map((int)(error * 10.0f), 0, 100, minFanPower, maxFanPower);
+    currentFanPower = map((int)(error * 10.0f), 0, 100, minFanPower, (settings.fanMax > minFanPower) ? settings.fanMax : minFanPower);
   }
   setFanDimmer(true, currentFanPower);
 }
@@ -1525,11 +1543,11 @@ static void lcdInit() {
 // ------------------------------------------
 // Меню: 4 кнопки (вверх, вниз, ввод, выход)
 // ------------------------------------------
-#define UI_ITEM_COUNT   5
+#define UI_ITEM_COUNT   6
 #define UI_IDLE_HOME_MS 30000UL
 
 static const uint8_t UI_PINS[4] = {UI_BTN_UP, UI_BTN_DOWN, UI_BTN_ENTER, UI_BTN_EXIT};
-static const char* const UI_NAMES[UI_ITEM_COUNT] = {"ТЕМП ОТОПЛЕНИЯ", "СТАРТ НАСОСА", "ГИСТЕРЕЗИС", "РЕЖИМ", "СВЯЗЬ TUYA"};
+static const char* const UI_NAMES[UI_ITEM_COUNT] = {"ТЕМП ОТОПЛЕНИЯ", "СТАРТ НАСОСА", "ГИСТЕРЕЗИС", "РЕЖИМ", "МАКС ВЕНТ", "СВЯЗЬ TUYA"};
 
 static uint8_t uiMode = 0;       // 0 = главный экран, 1 = меню, 2 = изменение значения
 static uint8_t uiPage = 0;       // страница главного экрана
@@ -1546,6 +1564,7 @@ static int uiItemValue(uint8_t it) {
     case 1: return settings.pumpStartTemp;
     case 2: return settings.alarmHysteresis;
     case 3: return boilerMode;
+    case 4: return settings.fanMax;
     default: return 0;
   }
 }
@@ -1556,6 +1575,7 @@ static void uiItemRange(uint8_t it, int* lo, int* hi) {
     case 1: *lo = 30; *hi = 65; break;
     case 2: *lo = 2;  *hi = 20; break;
     case 3: *lo = 0;  *hi = MODE_COUNT - 1; break;
+    case 4: *lo = 30; *hi = 100; break;
     default: *lo = 0; *hi = 1; break;
   }
 }
@@ -1566,6 +1586,7 @@ static void uiItemCommit(uint8_t it, int val) {
     case 1: settings.pumpStartTemp = constrain(val, 30, 65); break;
     case 2: settings.alarmHysteresis = constrain(val, 2, 20); break;
     case 3: setBoilerMode((uint8_t)constrain(val, 0, MODE_COUNT - 1), "из меню"); return;
+    case 4: settings.fanMax = constrain(val, 30, 100); break;
     default: return;
   }
   saveBoilerSettings();
@@ -1598,7 +1619,7 @@ static void uiHandle(int ev) {
   } else if (uiMode == 1) {
     if (ev == 1) uiItem = (uint8_t)((uiItem + UI_ITEM_COUNT - 1) % UI_ITEM_COUNT);
     else if (ev == 2) uiItem = (uint8_t)((uiItem + 1) % UI_ITEM_COUNT);
-    else if (ev == 3) { if (uiItem < 4) { uiEditVal = uiItemValue(uiItem); uiMode = 2; } }
+    else if (ev == 3) { if (uiItem < 5) { uiEditVal = uiItemValue(uiItem); uiMode = 2; } }
     else if (ev == 4) uiMode = 0;
   } else {
     int lo, hi;
@@ -1617,6 +1638,7 @@ static void uiFmtTemp(char* out, size_t n, float t, bool ok) {
 
 static void uiValueText(char* out, size_t n, uint8_t it, int val) {
   if (it == 3) snprintf(out, n, "%s", MODE_NAMES[constrain(val, 0, MODE_COUNT - 1)]);
+  else if (it == 4) snprintf(out, n, "%d %%", val);
   else snprintf(out, n, "%d C", val);
 }
 
@@ -1655,7 +1677,7 @@ static void uiRender() {
     snprintf(a, sizeof(a), "%d %s", (int)uiItem + 1, UI_NAMES[uiItem]);
     lcdSetLine(0, a);
     if (uiMode == 1) {
-      if (uiItem == 4) {
+      if (uiItem == 5) {
         snprintf(b, sizeof(b), "%s", tuyaConnected ? "ПОДКЛЮЧЕНО" : "НЕТ СВЯЗИ");
         lcdSetLine(1, b);
       } else {

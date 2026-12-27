@@ -49,7 +49,7 @@ PUMP_PIN, BUZZER_PIN, GATE_PIN = 25, 13, 26
 DP_NAMES = {101: "Работа наддува", 102: "Температура отопления", 103: "Старт насоса", 104: "Температура подачи",
             105: "Температура обратки", 106: "Температура дыма", 107: "Вентилятор, %", 108: "Насос",
             109: "Авария", 110: "Гистерезис аварии", 111: "Неисправность: подача", 112: "Неисправность: обратка",
-            113: "Неисправность: дым", 114: "Нет Zero-Cross", 115: "Режим работы"}
+            113: "Неисправность: дым", 114: "Нет Zero-Cross", 115: "Режим работы", 116: "Максимум вентилятора, %"}
 EV_BIND, EV_ACTIVATED, EV_CONNECTED, EV_DISCONNECTED, EV_TIME, EV_DP = 1, 2, 3, 4, 5, 6
 
 
@@ -580,7 +580,7 @@ td,th{padding:3px 8px;text-align:left;font-size:13px}table{border-collapse:colla
   <label class="chk"><input type="checkbox" data-f="lcd_gone"> дисплей отключён от I2C</label>
   <label class="chk"><input type="checkbox" data-f="cloud"> облако Tuya доступно</label></div>
  <div class="card"><h2>Облако Tuya (DP)</h2><table id="dps"></table>
-  <div class="cols" style="margin-top:8px"><div><label>DP</label><select class="num" id="dp_id"><option value="101">101 работа наддува</option><option value="102" selected>102 температура отопления</option><option value="103">103 старт насоса</option><option value="115">115 режим (0..4)</option><option value="110">110 гистерезис</option></select></div><div><label>Значение</label><input class="num" id="dp_v" type="number" value="70"></div></div>
+  <div class="cols" style="margin-top:8px"><div><label>DP</label><select class="num" id="dp_id"><option value="101">101 работа наддува</option><option value="102" selected>102 температура отопления</option><option value="103">103 старт насоса</option><option value="115">115 режим (0..4)</option><option value="116">116 максимум вентилятора</option><option value="110">110 гистерезис</option></select></div><div><label>Значение</label><input class="num" id="dp_v" type="number" value="70"></div></div>
   <button class="s" id="dp_send" style="margin-top:8px">Отправить в прошивку</button></div>
  <div class="card"><h2>Температуры вручную</h2>
   <label class="chk"><input type="checkbox" id="m_supply_on"> котёл (подача): <b id="m_supply_v"></b> °C</label>
@@ -658,7 +658,7 @@ function render(s){
   ['Режим работы',['РАБОТА','РАСПАЛКА','ТУШЕНИЕ','ПЕРЕЗАПУСК','ОТКЛЮЧЕНО'][v.boilerMode]],
   ['Меню (uiMode / пункт)',v.uiMode+' / '+(v.uiItem+1)],
   ['Tuya',v.tuyaConnected?'подключено':(v.tuyaInitialized?'нет связи':'не запущено')],
-  ['Уставки',v.targetTemp+' / '+v.pumpStartTemp+' / '+v.alarmHysteresis+' / '+(v.boilerEnabled?'вкл':'выкл')],
+  ['Уставки',v.targetTemp+' / '+v.pumpStartTemp+' / '+v.alarmHysteresis+' / макс. вент. '+v.fanMax+' %'],
   ['Горение / топливо',(t.fire*100).toFixed(0)+' % / '+t.fuel.toFixed(1)+' кг']
  ].map(r=>'<div>'+r[0]+'</div><div>'+r[1]+'</div>').join('');
  const P=s.pwr,miss=P.cycles?(100*P.missed/P.cycles):0;
@@ -949,6 +949,37 @@ def run_selftest(sketch):
     log = "".join(x[1] for x in s.serial)
     check("Сброс привязки" in log and s.fw.var("tuyaConnected"), "pair: сброс привязки и повторное подключение")
     s.faults["lcd_gone"] = False
+    # ограничение вентилятора
+    s = fresh(); s.advance(6)
+    s.serial_in("fanmax 60"); s.advance(3)
+    v = s.fw.vars()
+    check(v["fanMax"] == 60 and v["currentFanPower"] == 60, "fanmax 60: холодный котёл, вентилятор ограничен 60 %%, команда %d %%" % v["currentFanPower"])
+    check(abs(s.fan_eff * 100 - nominal_conduction(60) * 100) < 12, "на нагрузке %.0f %% (по формуле %.0f %%)" % (s.fan_eff * 100, nominal_conduction(60) * 100))
+    s.serial_in("fanmax 10"); s.advance(1)
+    check(s.fw.var("fanMax") == 30, "значение ниже 30 поднимается до 30")
+    s.fw.L.emu_tuya_dp(116, 80); s.advance(3)
+    check(s.fw.var("fanMax") == 80 and s.fw.var("currentFanPower") == 80, "из приложения (DP116): максимум 80 %%")
+    s.serial_in("mode kindle"); s.advance(3)
+    check(s.fw.var("currentFanPower") == 50, "распалка 50 %% не выше максимума 80 %%")
+    s.serial_in("fanmax 40"); s.advance(3)
+    check(s.fw.var("currentFanPower") == 40, "распалка ограничена максимумом 40 %%")
+    s.serial_in("mode work"); s.advance(3)
+    s.plant.tb = s.settings_target - 5.0; s.advance(3)
+    check(s.fw.var("currentFanPower") <= 40, "в работе при ошибке 5 °C вентилятор не выше 40 %%: %d" % s.fw.var("currentFanPower"))
+    s.advance(3); s.boot(); s.advance(2)
+    check(s.fw.var("fanMax") == 40, "ограничение вентилятора сохранено во флеш")
+    s = fresh(); s.advance(6)
+    s.tap("enter")
+    for _ in range(4):
+        s.tap("down")
+    check(s.fw.var("uiItem") == 4, "меню: пункт 5 МАКС ВЕНТ")
+    s.tap("enter")
+    for _ in range(10):
+        s.tap("down")
+    s.tap("enter")
+    check(s.fw.var("fanMax") == 90, "меню: максимум вентилятора уменьшен до 90 %%")
+    t0, t1 = lcd_text(s.snapshot(False))
+    check("90" in t1, "экран меню: «%s» / «%s»" % (t0, t1))
     # режимы работы
     s = fresh(); s.advance(8)
     s.serial_in("mode kindle"); s.advance(1)

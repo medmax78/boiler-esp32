@@ -1,4 +1,4 @@
-// Version 1.0.4
+// Version 1.0.5
 // История версий: CHANGELOG.md в репозитории. При каждом изменении прошивки увеличивайте номер ниже.
 #include <stdint.h>
 #include <stddef.h>
@@ -36,7 +36,7 @@
 #define TUYA_DEVICE_UUID  "YOUR_DEVICE_UUID"
 #define TUYA_DEVICE_AUTH  "YOUR_DEVICE_AUTH_KEY"
 #ifndef PROJECT_VERSION
-#define PROJECT_VERSION "1.0.4"   // Version 1.0.4
+#define PROJECT_VERSION "1.0.5"   // Version 1.0.5
 #endif
 
 // ==========================================
@@ -479,8 +479,26 @@ static int flueFanCap = 100;                        // текущий потол
 #define EXT_TIMEOUT_MS     (120UL * 60UL * 1000UL)  // или по истечении этого времени
 
 static uint8_t boilerMode = MODE_WORK;
+// Режим РАБОТА: ПИД-регулятор вентилятора около уставки и контрольный режим.
+#define PID_KP               8.0f      // %/°C
+#define PID_KI               0.04f     // %/(°C·с)  (постоянная интегрирования около 200 с)
+#define PID_KD               30.0f     // %·с/°C, по измеряемой температуре
+#define SUPERVISION_OVER     5         // подача >= уставка + 5 °C: контрольный режим
+#define SUPERVISION_EXIT     3         // выход из контрольного режима при подаче <= уставка + 3 °C
+#define SUPERVISION_STOP_FAN 1         // 1: в контрольном режиме вентилятор стоит (продувка раз в 10 минут); 0: ПИД держит минимум
+#define FAN_USER_OFF_MAX_MS  (10UL * 60UL * 1000UL)   // выключенный вручную вентилятор сам включится через это время
+static float pidI = 0.0f, pidLastTemp = 0.0f;
+static unsigned long pidLastMs = 0;
+static bool pidReset = true;
+static bool supervision = false;                     // контрольный режим
+static bool fanUserOff = false;                      // вентилятор выключен пользователем (засыпка топлива)
+static unsigned long fanUserOffMs = 0;
 static unsigned long modeStartMs = 0;
 static unsigned long kindleHotSinceMs = 0;           // с какого момента подача держится не ниже KINDLE_EXIT_TEMP (0 = не держится)
+#define EXTINCT_DELTA        2                          // гашение: подача ниже предела (KINDLE_EXIT_TEMP) на 2 °C
+#define EXTINCT_TIME_MS      (60UL * 60UL * 1000UL)     // и не поднимается выше этого значения 60 минут (время погасания)
+static unsigned long extinctLowSinceMs = 0;          // с какого момента подача ниже порога гашения (0 = нет)
+static bool burnedOut = false;                       // котёл погас: «ГАШЕНИЕ» на дисплее до смены режима
 static bool kindleFailed = false;                    // растопка не удалась (сообщение на дисплее до смены режима)
 
 float tempSupply      = 20.0f;
@@ -861,6 +879,11 @@ void setBoilerMode(uint8_t m, const char* why) {
   modeStartMs = millis();
   kindleHotSinceMs = 0;
   kindleFailed = false;
+  burnedOut = false;
+  extinctLowSinceMs = 0;
+  fanUserOff = false;
+  supervision = false;
+  pidReset = true;
   isPurging = false;
   if (m == MODE_OFF) settings.boilerEnabled = false;
   else if (m != MODE_EXTINGUISH) settings.boilerEnabled = true;
@@ -869,6 +892,21 @@ void setBoilerMode(uint8_t m, const char* why) {
   char b[128];
   if (why && *why) snprintf(b, sizeof(b), "[MODE] Режим: %s (%s)\n", MODE_NAMES[m], why);
   else snprintf(b, sizeof(b), "[MODE] Режим: %s\n", MODE_NAMES[m]);
+  Serial.print(b);
+}
+
+// Ручное выключение вентилятора (например, на время засыпки топлива). Только в режиме РАБОТА.
+void setFanUser(bool on, const char* why) {
+  if (!on && boilerMode != MODE_WORK) {
+    Serial.println("[FAN] Выключить вентилятор можно только в режиме РАБОТА");
+    return;
+  }
+  if (fanUserOff == !on) return;
+  fanUserOff = !on;
+  fanUserOffMs = millis();
+  pidReset = true;
+  char b[96];
+  snprintf(b, sizeof(b), "[FAN] Вентилятор %s (%s)\n", on ? "включён" : "выключен", why);
   Serial.print(b);
 }
 
@@ -980,6 +1018,7 @@ void printDebugHelp() {
   Serial.println("  set <target> <pump>- задать целевую T (45..85) и старт насоса (30..65)");
   Serial.println("  hyst <2..20>       - гистерезис аварии: сброс при T <= (уставка + 10) - значение");
   Serial.println("  dbg <0|1>          - выключить/включить подробный лог цикла");
+  Serial.println("  fan on|off         - вентилятор вручную (только РАБОТА, сам включится через 10 минут)");
   Serial.println("  fanmax <5..100>   - ограничение максимальной мощности вентилятора, %");
   Serial.println("  lcd                - состояние ЖК-дисплея 1602 и меню");
   Serial.println("  mode <0..4|work|kindle|stop|restart|off> - режим: работа, растопка, тушение, перезапуск, отключено");
@@ -1079,6 +1118,10 @@ void handleSerialCommand(char* line) {
     if (m < 0) Serial.println("[COM] Формат: mode <0..4|work|kindle|stop|restart|off>");
     else if ((uint8_t)m == boilerMode) Serial.println("[COM] Этот режим уже включён");
     else setBoilerMode((uint8_t)m, "команда COM");
+  } else if (strcmp(line, "fan on") == 0) {
+    setFanUser(true, "команда COM");
+  } else if (strcmp(line, "fan off") == 0) {
+    setFanUser(false, "команда COM");
   } else if (strncmp(line, "fanmax ", 7) == 0) {
     settings.fanMax = constrain(atoi(line + 7), 5, 100);
     saveBoilerSettings();
@@ -1297,6 +1340,18 @@ void controlBoiler() {
         kindleFailed = true;
         Serial.println("[MODE] РАСТОПКА НЕ УДАЛАСЬ: подача не удержалась выше предела 2 минуты за 30 минут. Начните растопку сначала.");
       }
+    } else if (boilerMode == MODE_WORK) {
+      // Гашение: подача на 2 °C ниже предела погасания и не поднимается выше 60 минут
+      if (supplySensorOk && tempSupply < (float)(KINDLE_EXIT_TEMP - EXTINCT_DELTA)) {
+        if (extinctLowSinceMs == 0) extinctLowSinceMs = nowM ? nowM : 1;
+        if (nowM - extinctLowSinceMs >= EXTINCT_TIME_MS) {
+          setBoilerMode(MODE_OFF, "гашение: котёл погас");
+          burnedOut = true;
+          Serial.println("[MODE] ГАШЕНИЕ: подача ниже 38 °C более 60 минут, наддув остановлен");
+        }
+      } else {
+        extinctLowSinceMs = 0;
+      }
     } else if (boilerMode == MODE_EXTINGUISH || boilerMode == MODE_RESTART) {
       bool cooled = supplySensorOk && tempSupply <= (float)EXT_EXIT_SUPPLY;
       if (cooled || nowM - modeStartMs >= EXT_TIMEOUT_MS) {
@@ -1330,36 +1385,81 @@ void controlBoiler() {
     return;
   }
 
-  if (tempSupply >= (float)settings.targetTemp) {
-    unsigned long now = millis();
+  // ---- РАБОТА ----
+  unsigned long now = millis();
+  if (fanUserOff && now - fanUserOffMs >= FAN_USER_OFF_MAX_MS) {
+    fanUserOff = false;
+    pidReset = true;
+    Serial.println("[FAN] Вентилятор включён автоматически: прошло 10 минут");
+  }
+  if (fanUserOff) {
+    currentFanPower = 0;
+    setFanDimmer(false, 0);
+    isPurging = false;
+    return;
+  }
+
+  // Контрольный режим: подача выше уставки на 5 °C и более. Вентилятор выключен,
+  // раз в 10 минут продувка 15 секунд на 40 %, чтобы топливо не погасло.
+  const float over = tempSupply - (float)settings.targetTemp;
+  if (!supervision && over >= (float)SUPERVISION_OVER) {
+    supervision = true;
+    Serial.println("[MODE] Контрольный режим: подача выше уставки на 5 °C");
+  } else if (supervision && over <= (float)SUPERVISION_EXIT) {
+    supervision = false;
+    pidReset = true;
+    Serial.println("[MODE] Контрольный режим закончен, ПИД-регулирование");
+  }
+  if (supervision && !SUPERVISION_STOP_FAN) {
+    currentFanPower = minFanPower;
+    setFanDimmer(true, currentFanPower);
+    isPurging = false;
+    return;
+  }
+  if (supervision) {
     if (!isPurging && (now - lastPurgeTime >= 600000UL)) {
       isPurging = true;
       lastPurgeTime = now;
     }
-
-    if (isPurging) {
-      if (now - lastPurgeTime < 15000UL) {
-        currentFanPower = (40 < fanLimit) ? 40 : fanLimit;
-        setFanDimmer(true, currentFanPower);
-      } else {
-        isPurging = false;
-        currentFanPower = 0;
-        setFanDimmer(false, 0);
-      }
+    if (isPurging && now - lastPurgeTime < 15000UL) {
+      currentFanPower = (40 < fanLimit) ? 40 : fanLimit;
+      setFanDimmer(true, currentFanPower);
     } else {
+      isPurging = false;
       currentFanPower = 0;
       setFanDimmer(false, 0);
     }
     return;
   }
-
   isPurging = false;
-  float error = (float)settings.targetTemp - tempSupply;
-  if (error >= 10.0f) {
-    currentFanPower = fanLimit;
-  } else {
-    currentFanPower = map((int)(error * 10.0f), 0, 100, minFanPower, (fanLimit > minFanPower) ? fanLimit : minFanPower);
+
+  // ПИД-регулятор: вентилятор от minFanPower до fanLimit, температура колеблется около уставки.
+  const float e = (float)settings.targetTemp - tempSupply;
+  float dt = 2.0f;
+  if (!pidReset && pidLastMs) {
+    dt = (float)(now - pidLastMs) / 1000.0f;
+    if (dt < 0.5f) dt = 0.5f;
+    if (dt > 10.0f) dt = 10.0f;
   }
+  const float d = pidReset ? 0.0f : (tempSupply - pidLastTemp) / dt;
+  pidLastTemp = tempSupply;
+  pidLastMs = now;
+  pidReset = false;
+  const float lo = (float)minFanPower;
+  const float hi = (float)((fanLimit > minFanPower) ? fanLimit : minFanPower);
+  const float pTerm = PID_KP * e;
+  const float dTerm = -PID_KD * d;
+  float out = pTerm + pidI + dTerm;
+  const bool satHi = out >= hi, satLo = out <= lo;
+  if (!((satHi && e > 0.0f) || (satLo && e < 0.0f))) {     // защита от накопления интеграла
+    pidI += PID_KI * e * dt;
+    if (pidI < 0.0f) pidI = 0.0f;
+    if (pidI > 100.0f) pidI = 100.0f;
+  }
+  out = pTerm + pidI + dTerm;
+  if (out < lo) out = lo;
+  if (out > hi) out = hi;
+  currentFanPower = (int)(out + 0.5f);
   setFanDimmer(true, currentFanPower);
 }
 
@@ -1589,11 +1689,11 @@ static void lcdInit() {
 // ------------------------------------------
 // Меню: 4 кнопки (вверх, вниз, ввод, выход)
 // ------------------------------------------
-#define UI_ITEM_COUNT   6
+#define UI_ITEM_COUNT   7
 #define UI_IDLE_HOME_MS 30000UL
 
 static const uint8_t UI_PINS[4] = {UI_BTN_UP, UI_BTN_DOWN, UI_BTN_ENTER, UI_BTN_EXIT};
-static const char* const UI_NAMES[UI_ITEM_COUNT] = {"ТЕМП ОТОПЛЕНИЯ", "СТАРТ НАСОСА", "ГИСТЕРЕЗИС", "РЕЖИМ", "МАКС ВЕНТ", "СВЯЗЬ TUYA"};
+static const char* const UI_NAMES[UI_ITEM_COUNT] = {"ТЕМП ОТОПЛЕНИЯ", "СТАРТ НАСОСА", "ГИСТЕРЕЗИС", "РЕЖИМ", "МАКС ВЕНТ", "ВЕНТИЛЯТОР", "СВЯЗЬ TUYA"};
 
 static uint8_t uiMode = 0;       // 0 = главный экран, 1 = меню, 2 = изменение значения
 static uint8_t uiPage = 0;       // страница главного экрана
@@ -1611,6 +1711,7 @@ static int uiItemValue(uint8_t it) {
     case 2: return settings.alarmHysteresis;
     case 3: return boilerMode;
     case 4: return settings.fanMax;
+    case 5: return fanUserOff ? 0 : 1;
     default: return 0;
   }
 }
@@ -1633,6 +1734,7 @@ static void uiItemCommit(uint8_t it, int val) {
     case 2: settings.alarmHysteresis = constrain(val, 2, 20); break;
     case 3: setBoilerMode((uint8_t)constrain(val, 0, MODE_COUNT - 1), "из меню"); return;
     case 4: settings.fanMax = constrain(val, 5, 100); break;
+    case 5: setFanUser(val != 0, "из меню"); return;
     default: return;
   }
   saveBoilerSettings();
@@ -1665,7 +1767,7 @@ static void uiHandle(int ev) {
   } else if (uiMode == 1) {
     if (ev == 1) uiItem = (uint8_t)((uiItem + UI_ITEM_COUNT - 1) % UI_ITEM_COUNT);
     else if (ev == 2) uiItem = (uint8_t)((uiItem + 1) % UI_ITEM_COUNT);
-    else if (ev == 3) { if (uiItem < 5) { uiEditVal = uiItemValue(uiItem); uiMode = 2; } }
+    else if (ev == 3) { if (uiItem < 6) { uiEditVal = uiItemValue(uiItem); uiMode = 2; } }
     else if (ev == 4) uiMode = 0;
   } else {
     int lo, hi;
@@ -1685,6 +1787,7 @@ static void uiFmtTemp(char* out, size_t n, float t, bool ok) {
 static void uiValueText(char* out, size_t n, uint8_t it, int val) {
   if (it == 3) snprintf(out, n, "%s", MODE_NAMES[constrain(val, 0, MODE_COUNT - 1)]);
   else if (it == 4) snprintf(out, n, "%d %%", val);
+  else if (it == 5) snprintf(out, n, "%s", val ? "ВКЛ" : "ВЫКЛ");
   else snprintf(out, n, "%d C", val);
 }
 
@@ -1702,16 +1805,23 @@ static void uiRender() {
       else if (sensFault[SENS_FLUE]) why = "ДАТЧИК ДЫМА";
       else if (zcFault) why = "НЕТ ZERO-CROSS";
       snprintf(b, sizeof(b), "%s", why);
+    } else if (burnedOut) {
+      snprintf(a, sizeof(a), "ГАШЕНИЕ");
+      uiFmtTemp(t1, sizeof(t1), tempSupply, supplySensorOk);
+      snprintf(b, sizeof(b), "КОТЕЛ %s C", t1);
     } else if (kindleFailed) {
       snprintf(a, sizeof(a), "РАСТОПКА");
       snprintf(b, sizeof(b), "НЕ УДАЛАСЬ");
     } else if (uiPage == 0) {
       uiFmtTemp(t1, sizeof(t1), tempSupply, supplySensorOk);
       snprintf(a, sizeof(a), "КОТЕЛ %s C", t1);
-      snprintf(b, sizeof(b), "SET:%2d ВЕНТ%3d%%", settings.targetTemp, currentFanPower);
+      if (fanUserOff) snprintf(b, sizeof(b), "SET:%2d ВЕНТ ВЫКЛ", settings.targetTemp);
+      else snprintf(b, sizeof(b), "SET:%2d ВЕНТ%3d%%", settings.targetTemp, currentFanPower);
     } else if (uiPage == 2) {
       snprintf(a, sizeof(a), "РЕЖИМ");
-      if (boilerMode == MODE_WORK || boilerMode == MODE_OFF) snprintf(b, sizeof(b), "%s", MODE_NAMES[boilerMode]);
+      if (boilerMode == MODE_WORK && fanUserOff) snprintf(b, sizeof(b), "РАБОТА ВЕНТ ВЫКЛ");
+      else if (boilerMode == MODE_WORK && supervision) snprintf(b, sizeof(b), "РАБОТА КОНТРОЛЬ");
+      else if (boilerMode == MODE_WORK || boilerMode == MODE_OFF) snprintf(b, sizeof(b), "%s", MODE_NAMES[boilerMode]);
       else snprintf(b, sizeof(b), "%s %lu М", MODE_NAMES[boilerMode], (unsigned long)((millis() - modeStartMs) / 60000UL));
     } else {
       uiFmtTemp(t1, sizeof(t1), tempReturn, returnSensorOk);
@@ -1726,7 +1836,7 @@ static void uiRender() {
     snprintf(a, sizeof(a), "%d %s", (int)uiItem + 1, UI_NAMES[uiItem]);
     lcdSetLine(0, a);
     if (uiMode == 1) {
-      if (uiItem == 5) {
+      if (uiItem == 6) {
         snprintf(b, sizeof(b), "%s", tuyaConnected ? "ПОДКЛЮЧЕНО" : "НЕТ СВЯЗИ");
         lcdSetLine(1, b);
       } else {

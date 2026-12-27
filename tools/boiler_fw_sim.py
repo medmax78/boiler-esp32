@@ -581,7 +581,8 @@ td,th{padding:3px 8px;text-align:left;font-size:13px}table{border-collapse:colla
   <div style="display:flex;gap:6px;margin-top:10px;flex-wrap:wrap"><button class="s" id="pause">Пауза</button><button class="s" id="reboot">Перезагрузка МК</button><button class="s" id="reset">Сначала</button><button class="s" id="wipe">Стереть флеш и сначала</button></div></div>
  <div class="card"><h2>Режим работы</h2><div style="display:flex;gap:6px;flex-wrap:wrap">
   <button class="s" data-mode="work">Работа</button><button class="s" data-mode="kindle">Растопка</button><button class="s" data-mode="stop">Тушение</button><button class="s" data-mode="restart">Перезапуск</button><button class="s" data-mode="off">Отключено</button></div>
-  <div style="color:var(--mut);font-size:12px;margin-top:6px">То же, что команда COM «mode …», пункт меню «РЕЖИМ» и DP115 из приложения.</div></div>
+  <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px"><button class="s" data-fan="off">Вентилятор выкл (засыпка)</button><button class="s" data-fan="on">Вентилятор вкл</button></div>
+  <div style="color:var(--mut);font-size:12px;margin-top:6px">То же, что команда COM «mode …», пункт меню «РЕЖИМ» и DP115 из приложения. «Вентилятор выкл» работает только в режиме РАБОТА и сам отключается через 10 минут (команда «fan on|off», пункт меню 6).</div></div>
  <div class="card"><h2>Ограничения вентилятора</h2>
   <div class="kv" style="margin-bottom:8px"><div>Потолок по дыму (при &gt; 130 °C)</div><div id="cap_flue"></div><div>Максимум (пункт меню 5, DP116)</div><div id="cap_max"></div><div>Действует</div><div id="cap_eff"></div></div>
   <label>Максимум вентилятора: <b id="fm_v"></b> %</label><input type="range" id="fm" min="5" max="100" step="1" value="100">
@@ -627,6 +628,7 @@ $('#speeds').innerHTML=speeds.map(s=>'<button class="s" data-sp="'+s+'">×'+s+'<
 document.addEventListener('click',e=>{const t=e.target;
  if(t.dataset.sp)api('/api/param',{speed:+t.dataset.sp});
  if(t.dataset.mode)api('/api/serial_in',{text:'mode '+t.dataset.mode});
+ if(t.dataset.fan)api('/api/serial_in',{text:'fan '+t.dataset.fan});
  if(t.dataset.fuel)api('/api/fuel',{kg:+t.dataset.fuel});});
 $('#pause').onclick=()=>api('/api/param',{speed:0});
 $('#reboot').onclick=()=>api('/api/reboot',{});
@@ -672,7 +674,8 @@ function render(s){
   ['Зуммер (GPIO13)',led(s.pins.buzzer,'warn')+(s.pins.buzzer?'звучит':'тихо')],
   ['Авария',led(v.alarmActive,'bad')+(v.alarmActive?(v.testAlarmForced?'тестовая':v.overheatLatched?'перегрев':v.zcFault?'нет Zero-Cross':'датчик'):'нет')],
   ['Неисправности',['подача','обратка','дым'].map((n,i)=>[v.faultSupply,v.faultReturn,v.faultFlue][i]?'<span class="bad">'+n+'</span>':n).join(' · ')],
-  ['Режим работы',['РАБОТА','РАСТОПКА','ТУШЕНИЕ','ПЕРЕЗАПУСК','ОТКЛЮЧЕНО'][v.boilerMode]],
+  ['Режим работы',['РАБОТА','РАСТОПКА','ТУШЕНИЕ','ПЕРЕЗАПУСК','ОТКЛЮЧЕНО'][v.boilerMode]+(v.supervision?', контрольный режим':'')+(v.fanUserOff?', вентилятор выключен вручную':'')+(v.burnedOut?', ГАШЕНИЕ':'')+(v.kindleFailed?', РАСТОПКА НЕ УДАЛАСЬ':'')],
+  ['ПИД: интегральная часть',v.pidI.toFixed(1)+' %'],
   ['Меню (uiMode / пункт)',v.uiMode+' / '+(v.uiItem+1)],
   ['Tuya',v.tuyaConnected?'подключено':(v.tuyaInitialized?'нет связи':'не запущено')],
   ['Уставки',v.targetTemp+' / '+v.pumpStartTemp+' / '+v.alarmHysteresis+' / макс. вент. '+v.fanMax+' %'],
@@ -862,7 +865,7 @@ def run_selftest(sketch):
     v = s.fw.vars()
     exp = nominal_conduction(int(v["dimTargetPower"])) * 100
     miss = 100.0 * s.pwr["missed"] / max(1, s.pwr["n"])
-    check(v["currentFanPower"] in (52, 53), "ошибка 5 °C: команда вентилятору %d %%" % v["currentFanPower"])
+    check(38 <= v["currentFanPower"] <= 52, "ошибка 5 °C: ПИД даёт около 40–50 %%: %d %%" % v["currentFanPower"])
     check(abs(s.fan_eff * 100 - exp) < 12, "мощность на нагрузке %.0f %% (по формуле %.0f %%)" % (s.fan_eff * 100, exp))
     print("       пропущено импульсов симистора: %.1f %% полупериодов (блокирующее чтение 1-Wire)" % miss)
     check(miss < 15, "пропусков импульсов симистора меньше 15 %%")
@@ -1095,6 +1098,70 @@ def run_selftest(sketch):
     s.tap("enter"); s.tap("down"); s.tap("down"); s.tap("down"); s.tap("enter")
     s.tap("up"); s.tap("enter")
     check(s.fw.var("boilerMode") == 1, "режим выбирается из меню (пункт 4 РЕЖИМ)")
+    # ПИД-регулятор: холодный старт, подача выходит на уставку без перерегулирования и без остаточной ошибки
+    s = fresh(); s.advance(8)
+    peak = 0.0
+    for _ in range(20):
+        s.advance(300); peak = max(peak, s.plant.tb)
+    tgt = s.settings_target
+    check(abs(s.plant.tb - tgt) < 1.0, "ПИД: через 100 минут подача %.1f °C при уставке %d (остаточная ошибка < 1 °C)" % (s.plant.tb, tgt))
+    check(peak < tgt + 3.0 and not s.fw.var("supervision"), "ПИД: максимум подачи %.1f °C, перерегулирование < 3 °C, контрольный режим не включался" % peak)
+    check(5 <= s.fw.var("currentFanPower") <= 60, "ПИД: вентилятор на установившемся режиме %d %%" % s.fw.var("currentFanPower"))
+    # контрольный режим
+    s = fresh(); s.advance(8)
+    tgt = s.settings_target
+    s.manual["supply"] = tgt + 4.0; s.advance(25)
+    check(not s.fw.var("supervision"), "контрольный режим не включается при уставка + 4 °C")
+    s.manual["supply"] = tgt + 5.5; s.advance(25)
+    check(s.fw.var("supervision") and s.fw.var("currentFanPower") == 0 and not s.fw.var("alarmActive"), "уставка + 5 °C: контрольный режим, вентилятор остановлен, аварии нет")
+    t0, t1 = lcd_text(s.snapshot(False)); s.tap("down"); s.tap("down"); s.advance(1)
+    t0, t1 = lcd_text(s.snapshot(False))
+    check(norm("РАБОТА КОНТРОЛЬ") in norm(t1), "экран режима: «%s»" % t1)
+    s.manual["supply"] = tgt + 4.0; s.advance(6)
+    check(s.fw.var("supervision"), "при уставка + 4 °C контрольный режим держится (гистерезис)")
+    s.manual["supply"] = tgt + 2.5; s.advance(6)
+    check(not s.fw.var("supervision") and s.fw.var("currentFanPower") == 5, "уставка + 2.5 °C: контрольный режим закончен, ПИД держит минимум 5 %%: %d" % s.fw.var("currentFanPower"))
+    s.manual["supply"] = tgt + 10.5; s.advance(6)
+    check(s.fw.var("alarmActive") and s.fw.var("currentFanPower") == 0, "уставка + 10 °C: авария перегрева")
+    # вентилятор вручную (засыпка топлива)
+    s = fresh(); s.advance(8); s.manual["supply"] = 50.0; s.advance(6)
+    check(s.fw.var("currentFanPower") > 0, "перед выключением вентилятор работает: %d %%" % s.fw.var("currentFanPower"))
+    s.serial_in("fan off"); s.advance(4)
+    check(s.fw.var("fanUserOff") and s.fw.var("currentFanPower") == 0 and s.fw.var("dimEnabled") == 0, "fan off: вентилятор остановлен")
+    t0, t1 = lcd_text(s.snapshot(False))
+    check(norm("ВЕНТ ВЫКЛ") in norm(t1), "главный экран: «%s»" % t1)
+    s.advance(9 * 60)
+    check(s.fw.var("fanUserOff"), "через 9 минут вентилятор всё ещё выключен")
+    s.advance(90)
+    check(not s.fw.var("fanUserOff") and s.fw.var("currentFanPower") > 0, "через 10 минут вентилятор включился сам")
+    s.serial_in("fan off"); s.advance(3); s.serial_in("fan on"); s.advance(3)
+    check(not s.fw.var("fanUserOff") and s.fw.var("currentFanPower") > 0, "fan on включает вентилятор")
+    s.tap("enter")
+    for _ in range(5):
+        s.tap("down")
+    check(s.fw.var("uiItem") == 5, "меню: пункт 6 ВЕНТИЛЯТОР")
+    s.tap("enter"); s.tap("down"); s.tap("enter"); s.advance(4)
+    check(s.fw.var("fanUserOff") and s.fw.var("currentFanPower") == 0, "меню: вентилятор выключен")
+    s.serial_in("mode kindle"); s.advance(3)
+    check(not s.fw.var("fanUserOff") and s.fw.var("currentFanPower") == 50, "смена режима снимает ручное отключение")
+    s.serial_in("fan off"); s.advance(3)
+    check(not s.fw.var("fanUserOff"), "вне режима РАБОТА вентилятор выключить нельзя")
+    # гашение: подача ниже 38 °C дольше 60 минут
+    s = fresh(); s.advance(8)
+    s.manual["supply"] = 39.0; s.advance(3600)
+    check(s.fw.var("boilerMode") == 0, "39 °C не считается гашением")
+    s.manual["supply"] = 37.0; s.advance(55 * 60)
+    check(s.fw.var("boilerMode") == 0 and not s.fw.var("burnedOut"), "37 °C 55 минут: ещё работает")
+    s.manual["supply"] = 38.5; s.advance(10)
+    s.manual["supply"] = 37.0; s.advance(55 * 60)
+    check(s.fw.var("boilerMode") == 0, "подъём выше 38 °C сбросил отсчёт 60 минут")
+    s.advance(6 * 60)
+    check(s.fw.var("boilerMode") == 4 and s.fw.var("burnedOut"), "60 минут ниже 38 °C: ГАШЕНИЕ, режим ОТКЛЮЧЕНО")
+    check(s.fw.var("currentFanPower") == 0 and s.fw.var("dimEnabled") == 0, "при гашении наддув остановлен")
+    t0, t1 = lcd_text(s.snapshot(False))
+    check(norm("ГАШЕНИЕ") in norm(t0), "на дисплее: «%s» / «%s»" % (t0, t1))
+    s.serial_in("mode kindle"); s.advance(2)
+    check(not s.fw.var("burnedOut"), "новая растопка убирает сообщение «ГАШЕНИЕ»")
     # холодная котельная: MAX6675 не измеряет отрицательные температуры
     s = fresh(); s.params["ambient"] = -5.0; s.plant.reset(); s.plant.flue = -5.0; s.plant.fuel = 0.0; s.plant.fire = 0.0
     s.advance(8)

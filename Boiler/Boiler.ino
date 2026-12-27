@@ -71,7 +71,7 @@ static_assert(PAIR_BTN_PIN < 34 || PAIR_BTN_PIN > 39,
 // 3. ТОЧКИ ДАННЫХ TUYA (CUSTOM FUNCTIONS 101-109)
 // ==========================================
 #define DPID_POWER        101 // Bool (Send and Report) - Работа наддува
-#define DPID_TARGET_TEMP  102 // Value (Send and Report) - Целевая подача
+#define DPID_TARGET_TEMP  102 // Value (Send and Report) - Температура отопления (целевая подача)
 #define DPID_PUMP_TEMP    103 // Value (Send and Report) - Старт насоса
 #define DPID_TEMP_SUPPLY  104 // Value (Report Only) - Температура подачи
 #define DPID_TEMP_RETURN  105 // Value (Report Only) - Температура обратки
@@ -79,7 +79,8 @@ static_assert(PAIR_BTN_PIN < 34 || PAIR_BTN_PIN > 39,
 #define DPID_FAN_POWER    107 // Value (Report Only) - Обороты вентилятора (%)
 #define DPID_PUMP_STATE   108 // Bool (Report Only) - Статус насоса
 #define DPID_ALARM        109 // Bool (Report Only) - Авария перегрева
-#define DPID_ALARM_HYST   110 // Value (Send and Report) - Гистерезис аварии, °C (сброс при T <= 88 - гистерезис)
+#define DPID_MODE         115 // Value (Send and Report) - Режим: 0 работа, 1 распалка, 2 тушение, 3 перезапуск, 4 отключено
+#define DPID_ALARM_HYST   110 // Value (Send and Report) - Гистерезис аварии, °C (сброс при T <= предел аварии - гистерезис)
 #define DPID_FAULT_SUPPLY 111 // Bool (Report Only) - Неисправность датчика подачи (обрыв/CRC/нет датчика)
 #define DPID_FAULT_RETURN 112 // Bool (Report Only) - Неисправность датчика обратки
 #define DPID_FAULT_FLUE   113 // Bool (Report Only) - Неисправность термопары дымовых газов
@@ -316,6 +317,13 @@ bool ds18b20ReadTempByRom(uint8_t pin, const uint8_t rom[8], float* outTempC) {
     return false;
   }
 
+  // Замкнутая на землю шина читается как одни нули, а CRC8 от нулей тоже 0: такой ответ выглядит
+  // валидным (0.0 °C). У настоящего DS18B20 байт 5 всегда 0xFF, байт 7 всегда 0x10,
+  // а в байте конфигурации старший бит и биты 0..4 фиксированы (маска 0x9F даёт 0x1F).
+  if (scratchpad[5] != 0xFFU || scratchpad[7] != 0x10U || (scratchpad[4] & 0x9FU) != 0x1FU) {
+    return false;
+  }
+
   int16_t raw = (int16_t)(((uint16_t)scratchpad[1] << 8) | scratchpad[0]);
   float tempC = (float)raw / 16.0f;
 
@@ -432,9 +440,31 @@ BoilerSettings settings = {
   .alarmHysteresis = 8
 };
 
-const float maxAlarmTemp = 88.0f;
+// Авария перегрева: подача >= уставка + ALARM_OVER_SETPOINT или выше ALARM_ABS_MAX_TEMP
+#define ALARM_OVER_SETPOINT  10
+#define ALARM_ABS_MAX_TEMP   99.0f
 const int minFanPower    = 25;
 const int maxFanPower    = 100;
+
+// ------------------------------------------
+// Режимы работы котла
+// ------------------------------------------
+#define MODE_WORK        0   // РАБОТА: автоматическое поддержание температуры
+#define MODE_KINDLE      1   // РАСПАЛКА: вентилятор фиксированной мощности до прогрева, затем РАБОТА
+#define MODE_EXTINGUISH  2   // ТУШЕНИЕ: вентилятор выключен, насос включён, после остывания ОТКЛЮЧЕНО
+#define MODE_RESTART     3   // ПЕРЕЗАПУСК: тушение, затем распалка, затем РАБОТА
+#define MODE_OFF         4   // ОТКЛЮЧЕНО: вентилятор выключен, насос по своему порогу, защиты работают
+#define MODE_COUNT       5
+static const char* const MODE_NAMES[MODE_COUNT] = {"РАБОТА", "РАСПАЛКА", "ТУШЕНИЕ", "ПЕРЕЗАПУСК", "ОТКЛЮЧЕНО"};
+
+#define KINDLE_FAN_POWER   50                       // мощность вентилятора при распалке, %
+#define KINDLE_EXIT_TEMP   40                       // распалка заканчивается при подаче >= этой температуры
+#define KINDLE_TIMEOUT_MS  (30UL * 60UL * 1000UL)   // или по истечении этого времени
+#define EXT_EXIT_SUPPLY    40                       // тушение заканчивается при подаче <= этой температуры
+#define EXT_TIMEOUT_MS     (120UL * 60UL * 1000UL)  // или по истечении этого времени
+
+static uint8_t boilerMode = MODE_WORK;
+static unsigned long modeStartMs = 0;
 
 float tempSupply      = 20.0f;
 float tempReturn      = 20.0f;
@@ -475,8 +505,8 @@ size_t serialCmdPos = 0;
 // 1 = при неисправности этого датчика котёл останавливается (вентилятор выключается,
 // насос включается, звучит зуммер), 0 = только сообщение в Tuya.
 // Датчик подачи защищает от перегрева, поэтому останавливает котёл всегда.
-#define STOP_ON_RETURN_FAULT  1
-#define STOP_ON_FLUE_FAULT    1
+#define STOP_ON_RETURN_FAULT  0
+#define STOP_ON_FLUE_FAULT    0
 
 static unsigned long sensLastGoodMs[SENS_COUNT] = {0, 0, 0};
 static uint8_t sensGoodStreak[SENS_COUNT] = {0, 0, 0};
@@ -645,6 +675,9 @@ void loadBoilerSettings() {
   Serial.println("[KV] tal_kv.h не найден: сохранение во флеш недоступно, значения по умолчанию");
 #endif
 
+  boilerMode = settings.boilerEnabled ? MODE_WORK : MODE_OFF;
+  modeStartMs = millis();
+
   char buf[192];
   snprintf(buf, sizeof(buf), "[KV] Уставки: power=%d, target=%d, pump=%d, hyst=%d\n",
            settings.boilerEnabled ? 1 : 0, settings.targetTemp, settings.pumpStartTemp, settings.alarmHysteresis);
@@ -778,7 +811,8 @@ void buttonCheck() {
 void sendTelemetryToTuya() {
   if (!tuyaInitialized || !tuyaConnected) return;
 
-  TuyaIoT.write(DPID_POWER,       (bool)settings.boilerEnabled);
+  TuyaIoT.write(DPID_POWER,       (bool)(boilerMode != MODE_OFF));
+  TuyaIoT.write(DPID_MODE,        (int)boilerMode);
   TuyaIoT.write(DPID_TARGET_TEMP, (int)settings.targetTemp);
   TuyaIoT.write(DPID_PUMP_TEMP,   (int)settings.pumpStartTemp);
   TuyaIoT.write(DPID_TEMP_SUPPLY, (int)round(tempSupply));
@@ -798,11 +832,32 @@ void sendTelemetryToTuya() {
   }
 }
 
+// Смена режима работы. РАБОТА и ОТКЛЮЧЕНО запоминаются во флеш: после включения питания котёл вернётся в них.
+// РАСПАЛКА, ТУШЕНИЕ и ПЕРЕЗАПУСК временные и сами переходят дальше.
+void setBoilerMode(uint8_t m, const char* why) {
+  if (m >= MODE_COUNT || m == boilerMode) return;
+  boilerMode = m;
+  modeStartMs = millis();
+  isPurging = false;
+  if (m == MODE_OFF) settings.boilerEnabled = false;
+  else if (m != MODE_EXTINGUISH) settings.boilerEnabled = true;
+  saveBoilerSettings();
+  sendTelemetryToTuya();
+  char b[128];
+  if (why && *why) snprintf(b, sizeof(b), "[MODE] Режим: %s (%s)\n", MODE_NAMES[m], why);
+  else snprintf(b, sizeof(b), "[MODE] Режим: %s\n", MODE_NAMES[m]);
+  Serial.print(b);
+}
+
 void applyDpValue(int dpid, int value) {
   bool changed = false;
 
   if (dpid == DPID_POWER) {
-    settings.boilerEnabled = (value != 0);
+    if (value == 0) setBoilerMode(MODE_OFF, "из приложения");
+    else if (boilerMode == MODE_OFF) setBoilerMode(MODE_WORK, "из приложения");
+    changed = true;
+  } else if (dpid == DPID_MODE) {
+    setBoilerMode((uint8_t)constrain(value, 0, MODE_COUNT - 1), "из приложения");
     changed = true;
   } else if (dpid == DPID_TARGET_TEMP) {
     settings.targetTemp = constrain(value, 45, 85);
@@ -847,7 +902,7 @@ void tuyaIoTEventCallback(tuya_event_msg_t *event) {
       uint16_t dpNum = TuyaIoT.eventGetDpNum(event);
       for (uint16_t i = 0; i < dpNum; i++) {
         uint8_t dpid = TuyaIoT.eventGetDpId(event, i);
-        if (dpid == DPID_POWER || dpid == DPID_TARGET_TEMP || dpid == DPID_PUMP_TEMP || dpid == DPID_ALARM_HYST) {
+        if (dpid == DPID_POWER || dpid == DPID_MODE || dpid == DPID_TARGET_TEMP || dpid == DPID_PUMP_TEMP || dpid == DPID_ALARM_HYST) {
           int value = 0;
           TuyaIoT.read(event, dpid, value);
           applyDpValue(dpid, value);
@@ -897,9 +952,10 @@ void printDebugHelp() {
   Serial.println("  alarmtest          - тестово включить аварию/зуммер/насос");
   Serial.println("  alarmoff           - снять тестовую аварию");
   Serial.println("  set <target> <pump>- задать целевую T (45..85) и старт насоса (30..65)");
-  Serial.println("  hyst <2..20>       - гистерезис аварии: сброс при T <= 88 - значение");
+  Serial.println("  hyst <2..20>       - гистерезис аварии: сброс при T <= (уставка + 10) - значение");
   Serial.println("  dbg <0|1>          - выключить/включить подробный лог цикла");
   Serial.println("  lcd                - состояние ЖК-дисплея 1602 и меню");
+  Serial.println("  mode <0..4|work|kindle|stop|restart|off> - режим: работа, распалка, тушение, перезапуск, отключено");
   Serial.println("====================================\n");
 }
 
@@ -908,16 +964,16 @@ void printFullDebugStatus() {
   char buf[560];
   snprintf(buf, sizeof(buf),
            "\n[DBG] uptime=%lu ms | tuyaInit=%s | act=%s\n"
-           "[DBG] power=%s | target=%d C | pumpStart=%d C | alarmMax=%.1f C | hyst=%d C | latched=%s\n"
+           "[DBG] режим=%s | target=%d C | pumpStart=%d C | alarmMax=%.1f C | hyst=%d C | latched=%s\n"
            "[DBG] supply=%.1f C (%s) | return=%.1f C (%s) | flue=%.1f C (%s)\n"
            "[DBG] pump=%s | fan=%d%% (dimEn=%s, zcAge=%lu ms, zcFault=%s) | purge=%s | alarm=%s\n",
            millis(),
            tuyaInitialized ? "YES" : "NO",
            tuyaConnected ? "YES" : "NO",
-           settings.boilerEnabled ? "ON" : "OFF",
+           MODE_NAMES[boilerMode],
            settings.targetTemp,
            settings.pumpStartTemp,
-           maxAlarmTemp,
+           (float)(settings.targetTemp + ALARM_OVER_SETPOINT),
            settings.alarmHysteresis,
            overheatLatched ? "YES" : "NO",
            tempSupply, supplySensorOk ? "OK" : "ERR",
@@ -984,6 +1040,18 @@ void handleSerialCommand(char* line) {
   } else if (strcmp(line, "alarmoff") == 0) {
     testAlarmForced = false;
     Serial.println("[COM] Тестовый режим аварии отключён");
+  } else if (strncmp(line, "mode ", 5) == 0) {
+    const char* a = line + 5;
+    int m = -1;
+    if (strcmp(a, "work") == 0) m = MODE_WORK;
+    else if (strcmp(a, "kindle") == 0) m = MODE_KINDLE;
+    else if (strcmp(a, "stop") == 0) m = MODE_EXTINGUISH;
+    else if (strcmp(a, "restart") == 0) m = MODE_RESTART;
+    else if (strcmp(a, "off") == 0) m = MODE_OFF;
+    else if (a[0] >= '0' && a[0] <= '4' && a[1] == '\0') m = a[0] - '0';
+    if (m < 0) Serial.println("[COM] Формат: mode <0..4|work|kindle|stop|restart|off>");
+    else if ((uint8_t)m == boilerMode) Serial.println("[COM] Этот режим уже включён");
+    else setBoilerMode((uint8_t)m, "команда COM");
   } else if (strncmp(line, "dbg ", 4) == 0) {
     verboseDebug = (atoi(line + 4) != 0);
     Serial.println(verboseDebug ? "[COM] Подробный лог: ВКЛ" : "[COM] Подробный лог: ВЫКЛ");
@@ -993,7 +1061,7 @@ void handleSerialCommand(char* line) {
     sendTelemetryToTuya();
     char hb[192];
     snprintf(hb, sizeof(hb), "[COM] Гистерезис аварии: %d C (сброс при T <= %.1f C)\n",
-             settings.alarmHysteresis, maxAlarmTemp - (float)settings.alarmHysteresis);
+             settings.alarmHysteresis, (float)(settings.targetTemp + ALARM_OVER_SETPOINT) - (float)settings.alarmHysteresis);
     Serial.print(hb);
   } else if (strncmp(line, "set ", 4) == 0) {
     int tVal = 0, pVal = 0;
@@ -1086,12 +1154,13 @@ void pollSensorsNonBlocking() {
 }
 
 void controlBoiler() {
-  // Гистерезис аварии: включается при T >= maxAlarmTemp, снимается только
-  // при остывании до T <= maxAlarmTemp - alarmHysteresis.
+  // Перегрев: включается при подаче >= уставка + 10 °C или выше 99 °C, снимается только
+  // при остывании до T <= (уставка + 10) - гистерезис.
   if (supplySensorOk) {
-    if (tempSupply >= maxAlarmTemp) {
+    const float alarmLimit = (float)(settings.targetTemp + ALARM_OVER_SETPOINT);
+    if (tempSupply >= alarmLimit || tempSupply > ALARM_ABS_MAX_TEMP) {
       overheatLatched = true;
-    } else if (overheatLatched && tempSupply <= (maxAlarmTemp - (float)settings.alarmHysteresis)) {
+    } else if (overheatLatched && tempSupply <= (alarmLimit - (float)settings.alarmHysteresis) && tempSupply <= ALARM_ABS_MAX_TEMP) {
       overheatLatched = false;
       Serial.println("[ALARM] Перегрев снят: подача остыла");
     }
@@ -1119,7 +1188,7 @@ void controlBoiler() {
       } else if (overheat) {
         char buf[192];
         snprintf(buf, sizeof(buf), "[ALARM] Перегрев подачи: %.1f °C, сброс при <= %.1f °C\n",
-                 tempSupply, maxAlarmTemp - (float)settings.alarmHysteresis);
+                 tempSupply, (float)(settings.targetTemp + ALARM_OVER_SETPOINT) - (float)settings.alarmHysteresis);
         Serial.print(buf);
       } else {
         Serial.print("[ALARM] Неисправность датчика, котёл остановлен:");
@@ -1158,9 +1227,41 @@ void controlBoiler() {
     return;
   }
 
-  if (!settings.boilerEnabled) {
+  // Автоматические переходы между режимами
+  {
+    unsigned long nowM = millis();
+    if (boilerMode == MODE_KINDLE) {
+      if (supplySensorOk && tempSupply >= (float)KINDLE_EXIT_TEMP) setBoilerMode(MODE_WORK, "котёл прогрет");
+      else if (nowM - modeStartMs >= KINDLE_TIMEOUT_MS) setBoilerMode(MODE_WORK, "время распалки вышло");
+    } else if (boilerMode == MODE_EXTINGUISH || boilerMode == MODE_RESTART) {
+      bool cooled = supplySensorOk && tempSupply <= (float)EXT_EXIT_SUPPLY;
+      if (cooled || nowM - modeStartMs >= EXT_TIMEOUT_MS) {
+        if (boilerMode == MODE_RESTART) setBoilerMode(MODE_KINDLE, "котёл остыл, распалка");
+        else setBoilerMode(MODE_OFF, "котёл остыл");
+      }
+    }
+  }
+
+  if (boilerMode == MODE_OFF) {
     currentFanPower = 0;
     setFanDimmer(false, 0);
+    isPurging = false;
+    return;
+  }
+
+  if (boilerMode == MODE_EXTINGUISH || boilerMode == MODE_RESTART) {
+    // Тушение: воздух не подаём, насос включён, чтобы сбросить тепло в систему
+    currentFanPower = 0;
+    setFanDimmer(false, 0);
+    isPurging = false;
+    pumpState = true;
+    digitalWrite(PUMP_RELAY_PIN, HIGH);
+    return;
+  }
+
+  if (boilerMode == MODE_KINDLE) {
+    currentFanPower = KINDLE_FAN_POWER;
+    setFanDimmer(true, currentFanPower);
     isPurging = false;
     return;
   }
@@ -1428,7 +1529,7 @@ static void lcdInit() {
 #define UI_IDLE_HOME_MS 30000UL
 
 static const uint8_t UI_PINS[4] = {UI_BTN_UP, UI_BTN_DOWN, UI_BTN_ENTER, UI_BTN_EXIT};
-static const char* const UI_NAMES[UI_ITEM_COUNT] = {"ЦЕЛЬ ПОДАЧИ", "СТАРТ НАСОСА", "ГИСТЕРЕЗИС", "НАДДУВ", "СВЯЗЬ TUYA"};
+static const char* const UI_NAMES[UI_ITEM_COUNT] = {"ТЕМП ОТОПЛЕНИЯ", "СТАРТ НАСОСА", "ГИСТЕРЕЗИС", "РЕЖИМ", "СВЯЗЬ TUYA"};
 
 static uint8_t uiMode = 0;       // 0 = главный экран, 1 = меню, 2 = изменение значения
 static uint8_t uiPage = 0;       // страница главного экрана
@@ -1444,7 +1545,7 @@ static int uiItemValue(uint8_t it) {
     case 0: return settings.targetTemp;
     case 1: return settings.pumpStartTemp;
     case 2: return settings.alarmHysteresis;
-    case 3: return settings.boilerEnabled ? 1 : 0;
+    case 3: return boilerMode;
     default: return 0;
   }
 }
@@ -1454,6 +1555,7 @@ static void uiItemRange(uint8_t it, int* lo, int* hi) {
     case 0: *lo = 45; *hi = 85; break;
     case 1: *lo = 30; *hi = 65; break;
     case 2: *lo = 2;  *hi = 20; break;
+    case 3: *lo = 0;  *hi = MODE_COUNT - 1; break;
     default: *lo = 0; *hi = 1; break;
   }
 }
@@ -1463,7 +1565,7 @@ static void uiItemCommit(uint8_t it, int val) {
     case 0: settings.targetTemp = constrain(val, 45, 85); break;
     case 1: settings.pumpStartTemp = constrain(val, 30, 65); break;
     case 2: settings.alarmHysteresis = constrain(val, 2, 20); break;
-    case 3: settings.boilerEnabled = (val != 0); break;
+    case 3: setBoilerMode((uint8_t)constrain(val, 0, MODE_COUNT - 1), "из меню"); return;
     default: return;
   }
   saveBoilerSettings();
@@ -1489,7 +1591,8 @@ static int uiPollButtons(unsigned long now) {
 
 static void uiHandle(int ev) {
   if (uiMode == 0) {
-    if (ev == 1 || ev == 2) uiPage ^= 1;
+    if (ev == 1) uiPage = (uint8_t)((uiPage + 2) % 3);
+    else if (ev == 2) uiPage = (uint8_t)((uiPage + 1) % 3);
     else if (ev == 3) { uiMode = 1; uiItem = 0; }
     else if (ev == 4) uiPage = 0;
   } else if (uiMode == 1) {
@@ -1513,7 +1616,7 @@ static void uiFmtTemp(char* out, size_t n, float t, bool ok) {
 }
 
 static void uiValueText(char* out, size_t n, uint8_t it, int val) {
-  if (it == 3) snprintf(out, n, "%s", val ? "ВКЛ" : "ВЫКЛ");
+  if (it == 3) snprintf(out, n, "%s", MODE_NAMES[constrain(val, 0, MODE_COUNT - 1)]);
   else snprintf(out, n, "%d C", val);
 }
 
@@ -1533,8 +1636,12 @@ static void uiRender() {
       snprintf(b, sizeof(b), "%s", why);
     } else if (uiPage == 0) {
       uiFmtTemp(t1, sizeof(t1), tempSupply, supplySensorOk);
-      snprintf(a, sizeof(a), "ПОДАЧА %s C", t1);
-      snprintf(b, sizeof(b), "ЦЕЛЬ%2d ВЕНТ%3d%%", settings.targetTemp, currentFanPower);
+      snprintf(a, sizeof(a), "КОТЕЛ %s C", t1);
+      snprintf(b, sizeof(b), "SET:%2d ВЕНТ%3d%%", settings.targetTemp, currentFanPower);
+    } else if (uiPage == 2) {
+      snprintf(a, sizeof(a), "РЕЖИМ");
+      if (boilerMode == MODE_WORK || boilerMode == MODE_OFF) snprintf(b, sizeof(b), "%s", MODE_NAMES[boilerMode]);
+      else snprintf(b, sizeof(b), "%s %lu М", MODE_NAMES[boilerMode], (unsigned long)((millis() - modeStartMs) / 60000UL));
     } else {
       uiFmtTemp(t1, sizeof(t1), tempReturn, returnSensorOk);
       snprintf(a, sizeof(a), "ОБРАТКА%s C", t1);
@@ -1554,13 +1661,13 @@ static void uiRender() {
       } else {
         uiValueText(v, sizeof(v), uiItem, uiItemValue(uiItem));
         lcdSetLine(1, v);
-        lcdPutUtf8(1, 9, "[ENTER]");
+        if (uiItem != 3) lcdPutUtf8(1, 9, "[ENTER]");
       }
     } else {
       uiValueText(v, sizeof(v), uiItem, uiEditVal);
       snprintf(b, sizeof(b), "< %s >", v);
       lcdSetLine(1, b);
-      lcdPutUtf8(1, 10, "OK/ESC");
+      if (uiItem != 3) lcdPutUtf8(1, 10, "OK/ESC");
     }
   }
   lcdCommit();

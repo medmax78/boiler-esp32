@@ -53,7 +53,7 @@ UI_DEFAULTS = {
     "REDRAW_MS": 500,        # период обновления экрана
 }
 
-UI_NAMES = ["ЦЕЛЬ ПОДАЧИ", "СТАРТ НАСОСА", "ГИСТЕРЕЗИС", "НАДДУВ", "СВЯЗЬ TUYA"]
+UI_NAMES = ["ТЕМП ОТОПЛЕНИЯ", "СТАРТ НАСОСА", "ГИСТЕРЕЗИС", "НАДДУВ", "СВЯЗЬ TUYA"]
 UI_ITEM_COUNT = 5
 
 # ======================================================================
@@ -196,8 +196,8 @@ def ui_render(c, lcd):
                 why = "НЕТ ZERO-CROSS"
             b = why
         elif c.ui_page == 0:
-            a = "ПОДАЧА %s C" % fmt_temp(c.tempSupply, c.supplyOk)
-            b = "ЦЕЛЬ%2d ВЕНТ%3d%%" % (c.settings["targetTemp"], c.fan)
+            a = "КОТЕЛ %s C" % fmt_temp(c.tempSupply, c.supplyOk)
+            b = "SET:%2d ВЕНТ%3d%%" % (c.settings["targetTemp"], c.fan)
         else:
             a = "ОБРАТКА%s C" % fmt_temp(c.tempReturn, c.returnOk)
             pump = '+' if c.pump else '-'

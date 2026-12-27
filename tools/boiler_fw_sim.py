@@ -50,7 +50,8 @@ PUMP_PIN, BUZZER_PIN, GATE_PIN = 25, 13, 26
 DP_NAMES = {101: "Работа наддува", 102: "Температура отопления", 103: "Старт насоса", 104: "Температура подачи",
             105: "Температура обратки", 106: "Температура дыма", 107: "Вентилятор, %", 108: "Насос",
             109: "Авария", 110: "Гистерезис аварии", 111: "Неисправность: подача", 112: "Неисправность: обратка",
-            113: "Неисправность: дым", 114: "Нет Zero-Cross", 115: "Режим работы", 116: "Максимум вентилятора, %"}
+            113: "Неисправность: дым", 114: "Нет Zero-Cross", 115: "Режим работы", 116: "Максимум вентилятора, %",
+            117: "Растопка: температура, °C", 118: "Растопка: удержание, мин", 119: "Растопка: время, мин"}
 EV_BIND, EV_ACTIVATED, EV_CONNECTED, EV_DISCONNECTED, EV_TIME, EV_DP = 1, 2, 3, 4, 5, 6
 
 
@@ -597,7 +598,7 @@ td,th{padding:3px 8px;text-align:left;font-size:13px}table{border-collapse:colla
   <label class="chk"><input type="checkbox" data-f="lcd_gone"> дисплей отключён от I2C</label>
   <label class="chk"><input type="checkbox" data-f="cloud"> облако Tuya доступно</label></div>
  <div class="card"><h2>Облако Tuya (DP)</h2><table id="dps"></table>
-  <div class="cols" style="margin-top:8px"><div><label>DP</label><select class="num" id="dp_id"><option value="101">101 работа наддува</option><option value="102" selected>102 температура отопления</option><option value="103">103 старт насоса</option><option value="115">115 режим (0..4)</option><option value="116">116 максимум вентилятора</option><option value="110">110 гистерезис</option></select></div><div><label>Значение</label><input class="num" id="dp_v" type="number" value="70"></div></div>
+  <div class="cols" style="margin-top:8px"><div><label>DP</label><select class="num" id="dp_id"><option value="101">101 работа наддува</option><option value="102" selected>102 температура отопления</option><option value="103">103 старт насоса</option><option value="115">115 режим (0..4)</option><option value="116">116 максимум вентилятора</option><option value="110">110 гистерезис</option><option value="117">117 растопка: температура</option><option value="118">118 растопка: удержание, мин</option><option value="119">119 растопка: время, мин</option></select></div><div><label>Значение</label><input class="num" id="dp_v" type="number" value="70"></div></div>
   <button class="s" id="dp_send" style="margin-top:8px">Отправить в прошивку</button></div>
  <div class="card"><h2>Температуры вручную</h2>
   <label class="chk"><input type="checkbox" id="m_supply_on"> котёл (подача): <b id="m_supply_v"></b> °C</label>
@@ -1045,7 +1046,8 @@ def run_selftest(sketch):
     check(s.plant.tb > 40, "котёл при этом греется: подача %.1f °C за 20 минут" % s.plant.tb)
     # режимы работы
     s = fresh(); s.advance(8)
-    s.serial_in("mode kindle"); s.advance(1)
+    s.manual["supply"] = 33.0; s.advance(3)
+    s.serial_in("mode kindle"); s.advance(3)
     v = s.fw.vars()
     check(v["boilerMode"] == 1 and v["currentFanPower"] == 50, "РАСТОПКА: вентилятор 50 %%, режим %d" % v["boilerMode"])
     t0, t1 = lcd_text(s.snapshot(False))
@@ -1126,6 +1128,56 @@ def run_selftest(sketch):
     s = Sim(lib, None); s.manual["supply"] = 25.0; s.advance(60)
     s.manual["supply"] = 85.0; s.advance(3); s.manual["supply"] = 25.0; s.advance(20)
     check(s.fw.var("boilerMode") == 4, "кратковременный сбой датчика (85 °C) не включает растопку")
+    # настройки растопки: температура, удержание, время
+    s = fresh(); s.advance(8)
+    check((s.fw.var("kindleTemp"), s.fw.var("kindleHoldMin"), s.fw.var("kindleTimeMin")) == (40, 2, 30), "настройки растопки по умолчанию: 40 °C, 2 мин, 30 мин")
+    s.serial_in("kindle 50 3 20"); s.advance(2)
+    check((s.fw.var("kindleTemp"), s.fw.var("kindleHoldMin"), s.fw.var("kindleTimeMin")) == (50, 3, 20), "команда kindle 50 3 20")
+    s.serial_in("kindle 5 99 1"); s.advance(2)
+    check((s.fw.var("kindleTemp"), s.fw.var("kindleHoldMin"), s.fw.var("kindleTimeMin")) == (30, 10, 10), "значения ограничиваются диапазонами 30..60, 1..10, 10..60")
+    s.fw.L.emu_tuya_dp(117, 45); s.fw.L.emu_tuya_dp(118, 1); s.fw.L.emu_tuya_dp(119, 15); s.advance(3)
+    check((s.fw.var("kindleTemp"), s.fw.var("kindleHoldMin"), s.fw.var("kindleTimeMin")) == (45, 1, 15), "из приложения (DP117, DP118, DP119)")
+    check((s.fw.dp(117)[0], s.fw.dp(118)[0], s.fw.dp(119)[0]) == (45, 1, 15), "в приложение уходят те же значения")
+    s.advance(3); s.boot(); s.advance(2)
+    check((s.fw.var("kindleTemp"), s.fw.var("kindleHoldMin"), s.fw.var("kindleTimeMin")) == (45, 1, 15), "настройки растопки сохранены во флеш")
+    s.serial_in("mode work"); s.manual["supply"] = 36.0; s.advance(5)
+    s.serial_in("mode kindle"); s.advance(3)
+    s.manual["supply"] = 44.0; s.advance(100)
+    check(s.fw.var("boilerMode") == 1, "предел 45 °C: при 44 °C растопка продолжается")
+    s.manual["supply"] = 45.5; s.advance(40)
+    check(s.fw.var("boilerMode") == 1, "45,5 °C держатся 40 с: удержание 1 минута ещё не прошло")
+    s.advance(30)
+    check(s.fw.var("boilerMode") == 0, "45,5 °C держатся больше минуты: РАБОТА")
+    s.serial_in("mode work"); s.manual["supply"] = 30.0; s.advance(5)
+    s.serial_in("mode kindle"); s.advance(3)
+    s.advance(14 * 60)
+    check(s.fw.var("boilerMode") == 1, "время растопки 15 минут: через 14 минут ещё идёт")
+    s.advance(2 * 60)
+    check(s.fw.var("boilerMode") == 4 and s.fw.var("kindleFailed"), "время растопки 15 минут: «РАСТОПКА НЕ УДАЛАСЬ»")
+    # меню: пункты 7, 8, 9
+    s = fresh(); s.advance(6)
+    s.tap("enter")
+    for _ in range(6):
+        s.tap("down")
+    t0, t1 = lcd_text(s.snapshot(False))
+    check(norm("7 ТЕМП РАСТОПКИ") in norm(t0) and s.fw.var("uiItem") == 6, "меню: «%s» / «%s»" % (t0, t1))
+    s.tap("enter"); s.tap("up"); s.tap("up"); s.tap("enter"); s.advance(1)
+    check(s.fw.var("kindleTemp") == 42, "меню: температура растопки 42")
+    s.tap("down"); s.tap("enter"); s.tap("up"); s.tap("enter")
+    check(s.fw.var("kindleHoldMin") == 3, "меню: удержание 3 мин")
+    s.tap("down"); s.tap("enter"); s.tap("down"); s.tap("down"); s.tap("enter"); s.advance(1)
+    check(s.fw.var("kindleTimeMin") == 28, "меню: время растопки 28 мин")
+    s.tap("down")
+    t0, t1 = lcd_text(s.snapshot(False))
+    check(norm("10 СВЯЗЬ TUYA") in norm(t0) or norm("СВЯЗЬ TUYA") in norm(t0), "последний пункт: «%s» / «%s»" % (t0, t1))
+    # быстрый рост: растопка сразу переходит в РАБОТУ при росте больше 10 °C
+    s = fresh(); s.advance(8)
+    s.manual["supply"] = 25.0; s.advance(5)
+    s.serial_in("mode kindle"); s.advance(4)
+    s.manual["supply"] = 34.0; s.advance(15)
+    check(s.fw.var("boilerMode") == 1, "рост на 9 °C: растопка продолжается")
+    s.manual["supply"] = 36.5; s.advance(10)
+    check(s.fw.var("boilerMode") == 0, "рост больше чем на 10 °C: сразу РАБОТА (подача 36,5 < 40 °C)")
     # выбор режима со страницы РЕЖИМ: ВВОД, вверх/вниз, ВВОД
     s = fresh(); s.advance(6)
     s.tap("down"); s.tap("down"); s.advance(1)

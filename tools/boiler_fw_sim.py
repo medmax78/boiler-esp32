@@ -28,6 +28,7 @@ import json
 import math
 import os
 import random
+import re
 import shutil
 import subprocess
 import sys
@@ -242,6 +243,7 @@ class Sim:
 
     def __init__(self, libpath, flash_file=None):
         self.libpath = libpath
+        self.version = "?"
         self.flash_file = flash_file
         self.lock = threading.Lock()
         self.params = dict(bs.DEFAULT_PLANT)
@@ -486,7 +488,7 @@ class Sim:
             "stats": {"resets": f.L.emu_stat(0), "conv": f.L.emu_stat(1), "reads": f.L.emu_stat(2),
                       "tc": f.L.emu_stat(3), "zc": f.L.emu_stat(4), "kvw": f.L.emu_tuya_counts(2),
                       "loop_us": self.loop_cost()},
-            "dps": dps, "manual": self.manual, "params": self.params, "hw": self.hwcfg, "faults": self.faults,
+            "version": self.version, "dps": dps, "manual": self.manual, "params": self.params, "hw": self.hwcfg, "faults": self.faults,
             "metrics": self.metrics(), "cloud": self.cloud_state,
         }
         if hist:
@@ -538,7 +540,7 @@ button.s.act{background:var(--acc);color:#04121f;border-color:var(--acc)}
 td,th{padding:3px 8px;text-align:left;font-size:13px}table{border-collapse:collapse}
 .bad{color:var(--bad)}.okc{color:var(--ok)}
 </style></head><body>
-<header><h1>Эмулятор устройства</h1><span>настоящий Boiler.ino на ПК: 1-Wire, MAX6675, Zero-Cross + симистор, LCD1602 по I2C, Tuya</span><span id="clock"></span></header>
+<header><h1>Эмулятор устройства</h1><span id="ver" style="color:var(--acc)"></span><span>настоящий Boiler.ino на ПК: 1-Wire, MAX6675, Zero-Cross + симистор, LCD1602 по I2C, Tuya</span><span id="clock"></span></header>
 <main>
 <div class="stack">
  <div class="card"><h2>Дисплей и кнопки</h2>
@@ -644,7 +646,7 @@ function lcdDraw(s){const L=s.lcd;const snap={cells:L.cells,glyphs:L.glyphs};
  const cv=$('#lcd');drawLcd(cv,snap,3,L.init&&L.on?'#7fd13b':'#3f6a25');
  $('#lcdinfo').innerHTML=(L.init?(L.on?'контроллер HD44780 инициализирован':'дисплей выключен'):'<span class="bad">контроллер не инициализирован (дисплей не найден или сбой инициализации)</span>')+' · записей '+L.writes+', команд '+L.cmds+(L.viol?' · <span class="bad">нарушений времени занятости: '+L.viol+' ('+L.last+')</span>':' · нарушений времени нет');}
 function render(s){
- state=s;lcdDraw(s);
+ state=s;lcdDraw(s);$('#ver').textContent='Version '+s.version;document.title='Эмулятор устройства, Version '+s.version;
  $('#clock').textContent='время модели '+fmt(s.t)+(s.speed?'  ×'+s.speed:'  пауза');
  $('#spd').textContent=s.speed?'×'+s.speed:'пауза';
  document.querySelectorAll('[data-sp]').forEach(b=>b.classList.toggle('act',+b.dataset.sp===s.speed));
@@ -823,6 +825,7 @@ def run_selftest(sketch):
     s = fresh()
     s.advance(0.5)
     log = "".join(x[1] for x in s.serial)
+    check("Version " + sketch_version(sketch) in log, "версия в загрузочном сообщении: Version %s" % sketch_version(sketch))
     check("[LCD] Дисплей 1602 найден" in log, "дисплей найден на I2C 0x27, контроллер инициализирован: %s" % (s.fw.lcd()[2][:3],))
     check("Найдено DS18B20 с валидным CRC: 2" in log, "поиск 1-Wire нашёл оба DS18B20")
     check("[KV] Сохранённых уставок нет" in log, "флеш пуст: значения по умолчанию")
@@ -1079,6 +1082,15 @@ def run_scenario(sketch, name, hours):
     print("  время в аварии       : %.0f с" % m["alarm_s"])
 
 
+def sketch_version(path):
+    try:
+        with open(path, encoding="utf-8") as fh:
+            m = re.search(r'#define\s+PROJECT_VERSION\s+"([^"]+)"', fh.read())
+        return m.group(1) if m else "?"
+    except OSError:
+        return "?"
+
+
 def default_sketch():
     for p in (os.path.join(HERE, "..", "Boiler", "Boiler.ino"), os.path.join(HERE, "Boiler.ino"), "Boiler.ino"):
         if os.path.exists(p):
@@ -1113,6 +1125,7 @@ def main():
     if args.fresh and os.path.exists(flash):
         os.remove(flash)
     SIM = Sim(lib, flash)
+    SIM.version = sketch_version(sketch)
     SIM.speed = 1.0
     HTML_PAGE = build_html()
     threading.Thread(target=sim_thread, daemon=True).start()

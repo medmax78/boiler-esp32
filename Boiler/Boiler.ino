@@ -1,3 +1,5 @@
+// Version 1.0.1
+// История версий: CHANGELOG.md в репозитории. При каждом изменении прошивки увеличивайте номер ниже.
 #include <stdint.h>
 #include <stddef.h>
 #include <string.h>
@@ -34,7 +36,7 @@
 #define TUYA_DEVICE_UUID  "YOUR_DEVICE_UUID"
 #define TUYA_DEVICE_AUTH  "YOUR_DEVICE_AUTH_KEY"
 #ifndef PROJECT_VERSION
-#define PROJECT_VERSION "1.0.0"
+#define PROJECT_VERSION "1.0.1"   // Version 1.0.1
 #endif
 
 // ==========================================
@@ -961,7 +963,7 @@ bool initTuyaClient() {
 void lcdPrintInfo();
 
 void printDebugHelp() {
-  Serial.println("\n=== КОМАНДЫ ОТЛАДКИ COM (115200) ===");
+  Serial.println("\n=== КОМАНДЫ ОТЛАДКИ COM (115200), Version " PROJECT_VERSION " ===");
   Serial.println("  help / ?           - список команд");
   Serial.println("  status / stat      - подробный снимок датчиков, выходов и Tuya");
   Serial.println("  pair               - сбросить привязку Tuya и войти в режим сопряжения");
@@ -1730,7 +1732,7 @@ static void uiInit() {
   lcdInit();
   if (lcdReady) {
     lcdSetLine(0, "КОТЕЛ");
-    lcdSetLine(1, "ЗАПУСК...");
+    lcdSetLine(1, "ЗАПУСК V" PROJECT_VERSION);
     lcdCommit();
   }
   uiLastActMs = millis();
@@ -1775,7 +1777,7 @@ void setup() {
   esp_log_level_set("gpio", ESP_LOG_WARN);
 #endif
   delay(200);
-  Serial.println("\n[BOOT] Запуск Boiler_2 на платформе tuya_open");
+  Serial.println("\n[BOOT] Запуск Boiler_2 на платформе tuya_open, Version " PROJECT_VERSION);
 
   // Выходы в безопасное состояние
   pinMode(PUMP_RELAY_PIN, OUTPUT);

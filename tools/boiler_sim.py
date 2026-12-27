@@ -828,7 +828,7 @@ button.s.act{background:var(--acc);color:#04121f;border-color:var(--acc)}
 .stack{display:grid;gap:14px}
 td,th{padding:3px 8px;text-align:left;font-size:13px}table{border-collapse:collapse}
 </style></head><body>
-<header><h1>Эмулятор котла</h1><span>логика Boiler.ino, дисплей 1602 с кириллицей, 4 кнопки меню</span>
+<header><h1>Упрощённая модель котла</h1><span style="color:#f0883e">это не проверка прошивки: для настоящего Boiler.ino запускайте boiler_fw_sim.py (порт 8766)</span><span>логика Boiler.ino, дисплей 1602 с кириллицей, 4 кнопки меню</span>
 <span id="clock"></span></header>
 <main>
 <div class="stack">

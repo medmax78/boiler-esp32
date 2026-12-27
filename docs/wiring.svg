@@ -1,0 +1,304 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1800" height="1300" viewBox="0 0 1800 1300" font-family="DejaVu Sans, Liberation Sans, Arial, sans-serif">
+<rect x="0" y="0" width="1800" height="1300" rx="0" fill="#ffffff" stroke="none" stroke-width="1.5"/>
+<text x="40" y="46" font-size="30" fill="#1b1b1f" text-anchor="start" font-weight="bold">Котёл на ESP32: монтаж электроники (5 В и 3,3 В)</text>
+<text x="40" y="74" font-size="15" fill="#555" text-anchor="start" font-weight="normal">ESP32 DevKitC, 38 контактов, антенной вверх. Сверяйте подписи на своей плате: у копий порядок контактов бывает другим.</text>
+<rect x="40" y="1006" width="1720" height="28" rx="5" fill="#efe6d0" stroke="#c9bda0" stroke-width="1.5"/>
+<line x1="52" y1="1020" x2="1748" y2="1020" stroke="#1d1d1f" stroke-width="5"/>
+<text x="60" y="1000" font-size="15" fill="#1d1d1f" text-anchor="start" font-weight="bold">GND (общий)</text>
+<rect x="40" y="1056" width="1720" height="28" rx="5" fill="#efe6d0" stroke="#c9bda0" stroke-width="1.5"/>
+<line x1="52" y1="1070" x2="1748" y2="1070" stroke="#f08c00" stroke-width="5"/>
+<text x="60" y="1050" font-size="15" fill="#f08c00" text-anchor="start" font-weight="bold">3,3 В</text>
+<rect x="40" y="1106" width="1720" height="28" rx="5" fill="#efe6d0" stroke="#c9bda0" stroke-width="1.5"/>
+<line x1="52" y1="1120" x2="1748" y2="1120" stroke="#d62020" stroke-width="5"/>
+<text x="60" y="1100" font-size="15" fill="#d62020" text-anchor="start" font-weight="bold">5 В</text>
+<rect x="790" y="110" width="220" height="672" rx="14" fill="#2a2a2d" stroke="#111" stroke-width="1.5"/>
+<polyline points="842,140 842,122 862,122 862,140 882,140 882,122 902,122 902,140 922,140 922,122 942,122 942,140" fill="none" stroke="#c9a227" stroke-width="3"/>
+<rect x="860" y="150" width="80" height="180" rx="3" fill="#cfcfd2" stroke="#999" stroke-width="1.5"/>
+<text x="900" y="215" font-size="17" fill="#3a3a3d" text-anchor="middle" font-weight="bold">ESP32</text>
+<text x="900" y="240" font-size="13" fill="#3a3a3d" text-anchor="middle" font-weight="normal">WROOM-32</text>
+<rect x="880" y="420" width="40" height="50" rx="2" fill="#111" stroke="#000" stroke-width="1.5"/>
+<rect x="868" y="780" width="64" height="34" rx="4" fill="#bdbdc0" stroke="#888" stroke-width="1.5"/>
+<text x="900" y="838" font-size="13" fill="#1b1b1f" text-anchor="middle" font-weight="bold">USB</text>
+<text x="822" y="195" font-size="14" fill="#fff" text-anchor="start" font-weight="bold">3V3</text>
+<text x="822" y="225" font-size="14" fill="#fff" text-anchor="start" font-weight="normal">EN</text>
+<text x="822" y="255" font-size="14" fill="#fff" text-anchor="start" font-weight="normal">VP</text>
+<text x="822" y="285" font-size="14" fill="#fff" text-anchor="start" font-weight="normal">VN</text>
+<text x="822" y="315" font-size="14" fill="#fff" text-anchor="start" font-weight="normal">34</text>
+<text x="822" y="345" font-size="14" fill="#fff" text-anchor="start" font-weight="normal">35</text>
+<text x="822" y="375" font-size="14" fill="#fff" text-anchor="start" font-weight="normal">32</text>
+<text x="822" y="405" font-size="14" fill="#fff" text-anchor="start" font-weight="normal">33</text>
+<text x="822" y="435" font-size="14" fill="#fff" text-anchor="start" font-weight="bold">25</text>
+<text x="822" y="465" font-size="14" fill="#fff" text-anchor="start" font-weight="bold">26</text>
+<text x="822" y="495" font-size="14" fill="#fff" text-anchor="start" font-weight="bold">27</text>
+<text x="822" y="525" font-size="14" fill="#fff" text-anchor="start" font-weight="bold">14</text>
+<text x="822" y="555" font-size="14" fill="#fff" text-anchor="start" font-weight="normal">12</text>
+<text x="822" y="585" font-size="14" fill="#fff" text-anchor="start" font-weight="bold">GND</text>
+<text x="822" y="615" font-size="14" fill="#fff" text-anchor="start" font-weight="bold">13</text>
+<text x="822" y="645" font-size="14" fill="#fff" text-anchor="start" font-weight="normal">D2</text>
+<text x="822" y="675" font-size="14" fill="#fff" text-anchor="start" font-weight="normal">D3</text>
+<text x="822" y="705" font-size="14" fill="#fff" text-anchor="start" font-weight="normal">CMD</text>
+<text x="822" y="735" font-size="14" fill="#fff" text-anchor="start" font-weight="bold">5V</text>
+<text x="978" y="195" font-size="14" fill="#fff" text-anchor="end" font-weight="normal">GND</text>
+<text x="978" y="225" font-size="14" fill="#fff" text-anchor="end" font-weight="normal">23</text>
+<text x="978" y="255" font-size="14" fill="#fff" text-anchor="end" font-weight="normal">22</text>
+<text x="978" y="285" font-size="14" fill="#fff" text-anchor="end" font-weight="normal">TX</text>
+<text x="978" y="315" font-size="14" fill="#fff" text-anchor="end" font-weight="normal">RX</text>
+<text x="978" y="345" font-size="14" fill="#fff" text-anchor="end" font-weight="normal">21</text>
+<text x="978" y="375" font-size="14" fill="#fff" text-anchor="end" font-weight="normal">GND</text>
+<text x="978" y="405" font-size="14" fill="#fff" text-anchor="end" font-weight="bold">19</text>
+<text x="978" y="435" font-size="14" fill="#fff" text-anchor="end" font-weight="bold">18</text>
+<text x="978" y="465" font-size="14" fill="#fff" text-anchor="end" font-weight="bold">5</text>
+<text x="978" y="495" font-size="14" fill="#fff" text-anchor="end" font-weight="normal">17</text>
+<text x="978" y="525" font-size="14" fill="#fff" text-anchor="end" font-weight="normal">16</text>
+<text x="978" y="555" font-size="14" fill="#fff" text-anchor="end" font-weight="bold">4</text>
+<text x="978" y="585" font-size="14" fill="#fff" text-anchor="end" font-weight="normal">0</text>
+<text x="978" y="615" font-size="14" fill="#fff" text-anchor="end" font-weight="normal">2</text>
+<text x="978" y="645" font-size="14" fill="#fff" text-anchor="end" font-weight="normal">15</text>
+<text x="978" y="675" font-size="14" fill="#fff" text-anchor="end" font-weight="normal">D1</text>
+<text x="978" y="705" font-size="14" fill="#fff" text-anchor="end" font-weight="normal">D0</text>
+<text x="978" y="735" font-size="14" fill="#fff" text-anchor="end" font-weight="normal">CLK</text>
+<text x="80" y="280" font-size="16" fill="#1b1b1f" text-anchor="start" font-weight="bold">SSR насоса</text>
+<rect x="80" y="290" width="320" height="110" rx="6" fill="#ecebe4" stroke="#999" stroke-width="1.5"/>
+<rect x="170" y="304" width="150" height="82" rx="3" fill="#fff" stroke="#ccc" stroke-width="1.5"/>
+<text x="245" y="340" font-size="24" fill="#1b1b1f" text-anchor="middle" font-weight="bold">SSR</text>
+<text x="245" y="366" font-size="12" fill="#555" text-anchor="middle" font-weight="normal">вход DC, выход 230 В</text>
+<circle cx="112" cy="320" r="11" fill="#c8c8c8" stroke="#777"/><line x1="105" y1="315" x2="119" y2="325" stroke="#555" stroke-width="2"/>
+<text x="132" y="325" font-size="15" fill="#1b1b1f" text-anchor="start" font-weight="bold">1</text>
+<circle cx="112" cy="370" r="11" fill="#c8c8c8" stroke="#777"/><line x1="105" y1="365" x2="119" y2="375" stroke="#555" stroke-width="2"/>
+<text x="132" y="375" font-size="15" fill="#1b1b1f" text-anchor="start" font-weight="bold">2</text>
+<text x="388" y="325" font-size="15" fill="#1b1b1f" text-anchor="end" font-weight="bold">3 +</text>
+<text x="388" y="375" font-size="15" fill="#1b1b1f" text-anchor="end" font-weight="bold">4 −</text>
+<text x="80" y="430" font-size="16" fill="#1b1b1f" text-anchor="start" font-weight="bold">Диммер симистора</text>
+<rect x="80" y="440" width="320" height="140" rx="6" fill="#b2242b" stroke="#6e1015" stroke-width="1.5"/>
+<rect x="200" y="462" width="70" height="60" rx="3" fill="#16161a" stroke="#000" stroke-width="1.5"/>
+<text x="235" y="498" font-size="13" fill="#ddd" text-anchor="middle" font-weight="normal">триак</text>
+<rect x="300" y="470" width="24" height="30" rx="2" fill="#1d1d1f" stroke="#000" stroke-width="1.5"/>
+<rect x="92" y="462" width="56" height="86" rx="4" fill="#2f9e4f" stroke="#1b6b33" stroke-width="1.5"/>
+<circle cx="112" cy="480" r="8" fill="#c8c8c8" stroke="#777"/>
+<circle cx="112" cy="505" r="8" fill="#c8c8c8" stroke="#777"/>
+<circle cx="112" cy="530" r="8" fill="#c8c8c8" stroke="#777"/>
+<text x="120" y="565" font-size="12" fill="#fff" text-anchor="start" font-weight="normal">230 В: вентилятор</text>
+<text x="388" y="467" font-size="13" fill="#fff" text-anchor="end" font-weight="bold">VCC</text>
+<text x="388" y="491" font-size="13" fill="#fff" text-anchor="end" font-weight="bold">GND</text>
+<text x="388" y="515" font-size="13" fill="#fff" text-anchor="end" font-weight="bold">Gate</text>
+<text x="388" y="539" font-size="13" fill="#fff" text-anchor="end" font-weight="bold">Z-C</text>
+<text x="258" y="650" font-size="16" fill="#1b1b1f" text-anchor="end" font-weight="bold">Кнопка сопряжения</text>
+<rect x="270" y="602" width="130" height="88" rx="6" fill="#7c7c80" stroke="#333" stroke-width="1.5"/>
+<circle cx="318" cy="646" r="24" fill="#2a2a2d" stroke="#bbb" stroke-width="5"/>
+<text x="388" y="630" font-size="13" fill="#fff" text-anchor="end" font-weight="bold">SW</text>
+<text x="388" y="660" font-size="13" fill="#fff" text-anchor="end" font-weight="bold">GND</text>
+<text x="200" y="712" font-size="16" fill="#1b1b1f" text-anchor="start" font-weight="bold">Зуммер (High level)</text>
+<rect x="200" y="720" width="200" height="110" rx="6" fill="#1d1f22" stroke="#000" stroke-width="1.5"/>
+<circle cx="268" cy="775" r="38" fill="#2f3135" stroke="#555" stroke-width="3"/><circle cx="268" cy="775" r="8" fill="#111"/>
+<text x="388" y="749" font-size="13" fill="#fff" text-anchor="end" font-weight="bold">VCC</text>
+<text x="388" y="773" font-size="13" fill="#fff" text-anchor="end" font-weight="bold">I/O</text>
+<text x="388" y="797" font-size="13" fill="#fff" text-anchor="end" font-weight="bold">GND</text>
+<text x="1380" y="226" font-size="16" fill="#1b1b1f" text-anchor="start" font-weight="bold">Дым: MAX6675 + термопара K</text>
+<rect x="1380" y="236" width="240" height="156" rx="6" fill="#1f4aa8" stroke="#12307a" stroke-width="1.5"/>
+<rect x="1470" y="290" width="56" height="56" rx="3" fill="#111" stroke="#000" stroke-width="1.5"/>
+<text x="1498" y="370" font-size="13" fill="#fff" text-anchor="middle" font-weight="bold">MAX6675</text>
+<rect x="1566" y="290" width="40" height="62" rx="4" fill="#2f9e4f" stroke="#1b6b33" stroke-width="1.5"/>
+<circle cx="1588" cy="306" r="8" fill="#c8c8c8" stroke="#777"/>
+<circle cx="1588" cy="336" r="8" fill="#c8c8c8" stroke="#777"/>
+<text x="1558" y="312" font-size="15" fill="#fff" text-anchor="end" font-weight="bold">+</text>
+<text x="1558" y="342" font-size="15" fill="#fff" text-anchor="end" font-weight="bold">−</text>
+<path d="M1588 306 C1630 306 1630 322 1664 322" fill="none" stroke="#d62020" stroke-width="3.5"/><path d="M1588 336 C1630 336 1630 330 1664 330" fill="none" stroke="#2b6bd6" stroke-width="3.5"/>
+<rect x="1664" y="316" width="40" height="20" rx="3" fill="#8d8d90" stroke="#555" stroke-width="1.5"/>
+<line x1="1704" y1="326" x2="1780" y2="326" stroke="#c8c8c8" stroke-width="5"/>
+<text x="1740" y="306" font-size="13" fill="#555" text-anchor="middle" font-weight="normal">К-тип</text>
+<text x="1396" y="267" font-size="13" fill="#fff" text-anchor="start" font-weight="bold">SO</text>
+<text x="1396" y="293" font-size="13" fill="#fff" text-anchor="start" font-weight="bold">CS</text>
+<text x="1396" y="319" font-size="13" fill="#fff" text-anchor="start" font-weight="bold">SCK</text>
+<text x="1396" y="345" font-size="13" fill="#fff" text-anchor="start" font-weight="bold">VCC</text>
+<text x="1396" y="371" font-size="13" fill="#fff" text-anchor="start" font-weight="bold">GND</text>
+<text x="1380" y="592" font-size="16" fill="#1b1b1f" text-anchor="start" font-weight="bold">DS18B20 ×2 на одной шине</text>
+<rect x="1410" y="614" width="64" height="52" rx="14" fill="#16161a" stroke="#000" stroke-width="1.5"/>
+<text x="1442" y="644" font-size="11" fill="#ddd" text-anchor="middle" font-weight="normal">DS18B20</text>
+<text x="1492" y="645" font-size="14" fill="#1b1b1f" text-anchor="start" font-weight="bold">подача</text>
+<line x1="1380" y1="622" x2="1410" y2="622" stroke="#1d1d1f" stroke-width="4"/>
+<line x1="1380" y1="640" x2="1410" y2="640" stroke="#1fa6a6" stroke-width="4"/>
+<line x1="1380" y1="658" x2="1410" y2="658" stroke="#f08c00" stroke-width="4"/>
+<text x="1496" y="626" font-size="11" fill="#777" text-anchor="start" font-weight="normal">GND · DQ · VDD</text>
+<rect x="1410" y="734" width="64" height="52" rx="14" fill="#16161a" stroke="#000" stroke-width="1.5"/>
+<text x="1442" y="764" font-size="11" fill="#ddd" text-anchor="middle" font-weight="normal">DS18B20</text>
+<text x="1492" y="765" font-size="14" fill="#1b1b1f" text-anchor="start" font-weight="bold">обратка</text>
+<line x1="1380" y1="742" x2="1410" y2="742" stroke="#1d1d1f" stroke-width="4"/>
+<line x1="1380" y1="760" x2="1410" y2="760" stroke="#1fa6a6" stroke-width="4"/>
+<line x1="1380" y1="778" x2="1410" y2="778" stroke="#f08c00" stroke-width="4"/>
+<text x="1496" y="746" font-size="11" fill="#777" text-anchor="start" font-weight="normal">GND · DQ · VDD</text>
+<path d="M400 320 L700 320 L700 430 L806 430" fill="none" stroke="#ffffff" stroke-width="10" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M400 320 L700 320 L700 430 L806 430" fill="none" stroke="#2b7bd6" stroke-width="5" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M400 510 L600 510 L600 460 L806 460" fill="none" stroke="#ffffff" stroke-width="10" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M400 510 L600 510 L600 460 L806 460" fill="none" stroke="#8e4fc6" stroke-width="5" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M400 534 L640 534 L640 490 L806 490" fill="none" stroke="#ffffff" stroke-width="10" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M400 534 L640 534 L640 490 L806 490" fill="none" stroke="#e0679f" stroke-width="5" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M400 625 L680 625 L680 520 L806 520" fill="none" stroke="#ffffff" stroke-width="10" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M400 625 L680 625 L680 520 L806 520" fill="none" stroke="#2fa24a" stroke-width="5" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M400 768 L720 768 L720 610 L806 610" fill="none" stroke="#ffffff" stroke-width="10" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M400 768 L720 768 L720 610 L806 610" fill="none" stroke="#a8642d" stroke-width="5" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M440 370 L440 1020" fill="none" stroke="#ffffff" stroke-width="10" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M440 370 L440 1020" fill="none" stroke="#1d1d1f" stroke-width="5" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M420 462 L420 1070" fill="none" stroke="#ffffff" stroke-width="10" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M420 462 L420 1070" fill="none" stroke="#f08c00" stroke-width="5" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M400 370 L440 370" fill="none" stroke="#ffffff" stroke-width="10" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M400 370 L440 370" fill="none" stroke="#1d1d1f" stroke-width="5" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M400 486 L440 486" fill="none" stroke="#ffffff" stroke-width="10" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M400 486 L440 486" fill="none" stroke="#1d1d1f" stroke-width="5" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M400 655 L440 655" fill="none" stroke="#ffffff" stroke-width="10" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M400 655 L440 655" fill="none" stroke="#1d1d1f" stroke-width="5" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M400 792 L440 792" fill="none" stroke="#ffffff" stroke-width="10" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M400 792 L440 792" fill="none" stroke="#1d1d1f" stroke-width="5" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M400 462 L420 462" fill="none" stroke="#ffffff" stroke-width="10" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M400 462 L420 462" fill="none" stroke="#f08c00" stroke-width="5" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M400 744 L420 744" fill="none" stroke="#ffffff" stroke-width="10" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M400 744 L420 744" fill="none" stroke="#f08c00" stroke-width="5" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M806 580 L770 580 L770 1020" fill="none" stroke="#ffffff" stroke-width="10" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M806 580 L770 580 L770 1020" fill="none" stroke="#1d1d1f" stroke-width="5" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M806 190 L785 190 L785 1070" fill="none" stroke="#ffffff" stroke-width="10" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M806 190 L785 190 L785 1070" fill="none" stroke="#f08c00" stroke-width="5" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M806 730 L798 730 L798 1120" fill="none" stroke="#ffffff" stroke-width="10" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M806 730 L798 730 L798 1120" fill="none" stroke="#d62020" stroke-width="5" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M994 400 L1060 400 L1060 262 L1380 262" fill="none" stroke="#ffffff" stroke-width="10" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M994 400 L1060 400 L1060 262 L1380 262" fill="none" stroke="#9a9a9a" stroke-width="5" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M994 430 L1090 430 L1090 314 L1380 314" fill="none" stroke="#ffffff" stroke-width="10" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M994 430 L1090 430 L1090 314 L1380 314" fill="none" stroke="#8cc63f" stroke-width="5" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M994 460 L1120 460 L1120 288 L1380 288" fill="none" stroke="#ffffff" stroke-width="10" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M994 460 L1120 460 L1120 288 L1380 288" fill="none" stroke="#f2c600" stroke-width="5" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M1320 366 L1320 1020" fill="none" stroke="#ffffff" stroke-width="10" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M1320 366 L1320 1020" fill="none" stroke="#1d1d1f" stroke-width="5" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M1340 340 L1340 1070" fill="none" stroke="#ffffff" stroke-width="10" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M1340 340 L1340 1070" fill="none" stroke="#f08c00" stroke-width="5" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M1380 366 L1320 366" fill="none" stroke="#ffffff" stroke-width="10" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M1380 366 L1320 366" fill="none" stroke="#1d1d1f" stroke-width="5" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M1380 340 L1340 340" fill="none" stroke="#ffffff" stroke-width="10" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M1380 340 L1340 340" fill="none" stroke="#f08c00" stroke-width="5" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M1380 622 L1320 622" fill="none" stroke="#ffffff" stroke-width="10" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M1380 622 L1320 622" fill="none" stroke="#1d1d1f" stroke-width="5" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M1380 658 L1340 658" fill="none" stroke="#ffffff" stroke-width="10" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M1380 658 L1340 658" fill="none" stroke="#f08c00" stroke-width="5" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M1380 742 L1320 742" fill="none" stroke="#ffffff" stroke-width="10" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M1380 742 L1320 742" fill="none" stroke="#1d1d1f" stroke-width="5" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M1380 778 L1340 778" fill="none" stroke="#ffffff" stroke-width="10" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M1380 778 L1340 778" fill="none" stroke="#f08c00" stroke-width="5" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M994 550 L1290 550 L1290 1070" fill="none" stroke="#ffffff" stroke-width="10" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M994 550 L1290 550 L1290 1070" fill="none" stroke="#1fa6a6" stroke-width="5" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M1380 640 L1290 640" fill="none" stroke="#ffffff" stroke-width="10" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M1380 640 L1290 640" fill="none" stroke="#1fa6a6" stroke-width="5" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M1380 760 L1290 760" fill="none" stroke="#ffffff" stroke-width="10" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M1380 760 L1290 760" fill="none" stroke="#1fa6a6" stroke-width="5" stroke-linejoin="round" stroke-linecap="round"/>
+<rect x="880" y="1182" width="200" height="76" rx="6" fill="#ecebe4" stroke="#999" stroke-width="1.5"/>
+<text x="980" y="1236" font-size="16" fill="#1b1b1f" text-anchor="middle" font-weight="bold">Блок питания 5 В</text>
+<text x="980" y="1252" font-size="12" fill="#555" text-anchor="middle" font-weight="normal">вход 230 В</text>
+<path d="M920 1182 L920 1120" fill="none" stroke="#ffffff" stroke-width="10" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M920 1182 L920 1120" fill="none" stroke="#d62020" stroke-width="5" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M1040 1182 L1040 1020" fill="none" stroke="#ffffff" stroke-width="10" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M1040 1182 L1040 1020" fill="none" stroke="#1d1d1f" stroke-width="5" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="930" y="1206" font-size="12" fill="#1b1b1f" text-anchor="start" font-weight="normal">+5 В</text>
+<text x="1030" y="1206" font-size="12" fill="#1b1b1f" text-anchor="end" font-weight="normal">GND</text>
+<circle cx="920" cy="1182" r="7" fill="#e8b93a" stroke="#3b3b3b" stroke-width="1.5"/><circle cx="920" cy="1182" r="2.8" fill="#2b2b2b"/>
+<circle cx="1040" cy="1182" r="7" fill="#e8b93a" stroke="#3b3b3b" stroke-width="1.5"/><circle cx="1040" cy="1182" r="2.8" fill="#2b2b2b"/>
+<rect x="1280" y="872" width="20" height="60" rx="8" fill="#e3cf9f" stroke="#8a7a4a" stroke-width="1.5"/>
+<rect x="1280" y="880" width="20" height="5" fill="#c7a000"/>
+<rect x="1280" y="892" width="20" height="5" fill="#6b2d8a"/>
+<rect x="1280" y="904" width="20" height="5" fill="#d62020"/>
+<rect x="1280" y="916" width="20" height="5" fill="#b8860b"/>
+<text x="1272" y="908" font-size="13" fill="#1b1b1f" text-anchor="end" font-weight="bold">4,7 кОм</text>
+<text x="1272" y="926" font-size="12" fill="#555" text-anchor="end" font-weight="normal">подтяжка DQ</text>
+<circle cx="440" cy="370" r="6.5" fill="#1d1d1f" stroke="#1a1a1a" stroke-width="1.6"/>
+<circle cx="440" cy="486" r="6.5" fill="#1d1d1f" stroke="#1a1a1a" stroke-width="1.6"/>
+<circle cx="440" cy="655" r="6.5" fill="#1d1d1f" stroke="#1a1a1a" stroke-width="1.6"/>
+<circle cx="440" cy="792" r="6.5" fill="#1d1d1f" stroke="#1a1a1a" stroke-width="1.6"/>
+<circle cx="440" cy="1020" r="6.5" fill="#1d1d1f" stroke="#1a1a1a" stroke-width="1.6"/>
+<circle cx="420" cy="462" r="6.5" fill="#f08c00" stroke="#1a1a1a" stroke-width="1.6"/>
+<circle cx="420" cy="744" r="6.5" fill="#f08c00" stroke="#1a1a1a" stroke-width="1.6"/>
+<circle cx="420" cy="1070" r="6.5" fill="#f08c00" stroke="#1a1a1a" stroke-width="1.6"/>
+<circle cx="770" cy="1020" r="6.5" fill="#1d1d1f" stroke="#1a1a1a" stroke-width="1.6"/>
+<circle cx="785" cy="1070" r="6.5" fill="#f08c00" stroke="#1a1a1a" stroke-width="1.6"/>
+<circle cx="798" cy="1120" r="6.5" fill="#d62020" stroke="#1a1a1a" stroke-width="1.6"/>
+<circle cx="920" cy="1120" r="6.5" fill="#d62020" stroke="#1a1a1a" stroke-width="1.6"/>
+<circle cx="1040" cy="1020" r="6.5" fill="#1d1d1f" stroke="#1a1a1a" stroke-width="1.6"/>
+<circle cx="1320" cy="366" r="6.5" fill="#1d1d1f" stroke="#1a1a1a" stroke-width="1.6"/>
+<circle cx="1320" cy="622" r="6.5" fill="#1d1d1f" stroke="#1a1a1a" stroke-width="1.6"/>
+<circle cx="1320" cy="742" r="6.5" fill="#1d1d1f" stroke="#1a1a1a" stroke-width="1.6"/>
+<circle cx="1320" cy="1020" r="6.5" fill="#1d1d1f" stroke="#1a1a1a" stroke-width="1.6"/>
+<circle cx="1340" cy="340" r="6.5" fill="#f08c00" stroke="#1a1a1a" stroke-width="1.6"/>
+<circle cx="1340" cy="658" r="6.5" fill="#f08c00" stroke="#1a1a1a" stroke-width="1.6"/>
+<circle cx="1340" cy="778" r="6.5" fill="#f08c00" stroke="#1a1a1a" stroke-width="1.6"/>
+<circle cx="1340" cy="1070" r="6.5" fill="#f08c00" stroke="#1a1a1a" stroke-width="1.6"/>
+<circle cx="1290" cy="640" r="6.5" fill="#1fa6a6" stroke="#1a1a1a" stroke-width="1.6"/>
+<circle cx="1290" cy="760" r="6.5" fill="#1fa6a6" stroke="#1a1a1a" stroke-width="1.6"/>
+<circle cx="1290" cy="1070" r="6.5" fill="#1fa6a6" stroke="#1a1a1a" stroke-width="1.6"/>
+<circle cx="400" cy="320" r="7" fill="#e8b93a" stroke="#3b3b3b" stroke-width="1.5"/><circle cx="400" cy="320" r="2.8" fill="#2b2b2b"/>
+<circle cx="400" cy="370" r="7" fill="#e8b93a" stroke="#3b3b3b" stroke-width="1.5"/><circle cx="400" cy="370" r="2.8" fill="#2b2b2b"/>
+<circle cx="400" cy="462" r="7" fill="#e8b93a" stroke="#3b3b3b" stroke-width="1.5"/><circle cx="400" cy="462" r="2.8" fill="#2b2b2b"/>
+<circle cx="400" cy="486" r="7" fill="#e8b93a" stroke="#3b3b3b" stroke-width="1.5"/><circle cx="400" cy="486" r="2.8" fill="#2b2b2b"/>
+<circle cx="400" cy="510" r="7" fill="#e8b93a" stroke="#3b3b3b" stroke-width="1.5"/><circle cx="400" cy="510" r="2.8" fill="#2b2b2b"/>
+<circle cx="400" cy="534" r="7" fill="#e8b93a" stroke="#3b3b3b" stroke-width="1.5"/><circle cx="400" cy="534" r="2.8" fill="#2b2b2b"/>
+<circle cx="400" cy="625" r="7" fill="#e8b93a" stroke="#3b3b3b" stroke-width="1.5"/><circle cx="400" cy="625" r="2.8" fill="#2b2b2b"/>
+<circle cx="400" cy="655" r="7" fill="#e8b93a" stroke="#3b3b3b" stroke-width="1.5"/><circle cx="400" cy="655" r="2.8" fill="#2b2b2b"/>
+<circle cx="400" cy="744" r="7" fill="#e8b93a" stroke="#3b3b3b" stroke-width="1.5"/><circle cx="400" cy="744" r="2.8" fill="#2b2b2b"/>
+<circle cx="400" cy="768" r="7" fill="#e8b93a" stroke="#3b3b3b" stroke-width="1.5"/><circle cx="400" cy="768" r="2.8" fill="#2b2b2b"/>
+<circle cx="400" cy="792" r="7" fill="#e8b93a" stroke="#3b3b3b" stroke-width="1.5"/><circle cx="400" cy="792" r="2.8" fill="#2b2b2b"/>
+<circle cx="806" cy="190" r="7" fill="#e8b93a" stroke="#3b3b3b" stroke-width="1.5"/><circle cx="806" cy="190" r="2.8" fill="#2b2b2b"/>
+<circle cx="994" cy="190" r="7" fill="#e8b93a" stroke="#3b3b3b" stroke-width="1.5"/><circle cx="994" cy="190" r="2.8" fill="#2b2b2b"/>
+<circle cx="806" cy="220" r="7" fill="#e8b93a" stroke="#3b3b3b" stroke-width="1.5"/><circle cx="806" cy="220" r="2.8" fill="#2b2b2b"/>
+<circle cx="994" cy="220" r="7" fill="#e8b93a" stroke="#3b3b3b" stroke-width="1.5"/><circle cx="994" cy="220" r="2.8" fill="#2b2b2b"/>
+<circle cx="806" cy="250" r="7" fill="#e8b93a" stroke="#3b3b3b" stroke-width="1.5"/><circle cx="806" cy="250" r="2.8" fill="#2b2b2b"/>
+<circle cx="994" cy="250" r="7" fill="#e8b93a" stroke="#3b3b3b" stroke-width="1.5"/><circle cx="994" cy="250" r="2.8" fill="#2b2b2b"/>
+<circle cx="806" cy="280" r="7" fill="#e8b93a" stroke="#3b3b3b" stroke-width="1.5"/><circle cx="806" cy="280" r="2.8" fill="#2b2b2b"/>
+<circle cx="994" cy="280" r="7" fill="#e8b93a" stroke="#3b3b3b" stroke-width="1.5"/><circle cx="994" cy="280" r="2.8" fill="#2b2b2b"/>
+<circle cx="806" cy="310" r="7" fill="#e8b93a" stroke="#3b3b3b" stroke-width="1.5"/><circle cx="806" cy="310" r="2.8" fill="#2b2b2b"/>
+<circle cx="994" cy="310" r="7" fill="#e8b93a" stroke="#3b3b3b" stroke-width="1.5"/><circle cx="994" cy="310" r="2.8" fill="#2b2b2b"/>
+<circle cx="806" cy="340" r="7" fill="#e8b93a" stroke="#3b3b3b" stroke-width="1.5"/><circle cx="806" cy="340" r="2.8" fill="#2b2b2b"/>
+<circle cx="994" cy="340" r="7" fill="#e8b93a" stroke="#3b3b3b" stroke-width="1.5"/><circle cx="994" cy="340" r="2.8" fill="#2b2b2b"/>
+<circle cx="806" cy="370" r="7" fill="#e8b93a" stroke="#3b3b3b" stroke-width="1.5"/><circle cx="806" cy="370" r="2.8" fill="#2b2b2b"/>
+<circle cx="994" cy="370" r="7" fill="#e8b93a" stroke="#3b3b3b" stroke-width="1.5"/><circle cx="994" cy="370" r="2.8" fill="#2b2b2b"/>
+<circle cx="806" cy="400" r="7" fill="#e8b93a" stroke="#3b3b3b" stroke-width="1.5"/><circle cx="806" cy="400" r="2.8" fill="#2b2b2b"/>
+<circle cx="994" cy="400" r="7" fill="#e8b93a" stroke="#3b3b3b" stroke-width="1.5"/><circle cx="994" cy="400" r="2.8" fill="#2b2b2b"/>
+<circle cx="806" cy="430" r="7" fill="#e8b93a" stroke="#3b3b3b" stroke-width="1.5"/><circle cx="806" cy="430" r="2.8" fill="#2b2b2b"/>
+<circle cx="994" cy="430" r="7" fill="#e8b93a" stroke="#3b3b3b" stroke-width="1.5"/><circle cx="994" cy="430" r="2.8" fill="#2b2b2b"/>
+<circle cx="806" cy="460" r="7" fill="#e8b93a" stroke="#3b3b3b" stroke-width="1.5"/><circle cx="806" cy="460" r="2.8" fill="#2b2b2b"/>
+<circle cx="994" cy="460" r="7" fill="#e8b93a" stroke="#3b3b3b" stroke-width="1.5"/><circle cx="994" cy="460" r="2.8" fill="#2b2b2b"/>
+<circle cx="806" cy="490" r="7" fill="#e8b93a" stroke="#3b3b3b" stroke-width="1.5"/><circle cx="806" cy="490" r="2.8" fill="#2b2b2b"/>
+<circle cx="994" cy="490" r="7" fill="#e8b93a" stroke="#3b3b3b" stroke-width="1.5"/><circle cx="994" cy="490" r="2.8" fill="#2b2b2b"/>
+<circle cx="806" cy="520" r="7" fill="#e8b93a" stroke="#3b3b3b" stroke-width="1.5"/><circle cx="806" cy="520" r="2.8" fill="#2b2b2b"/>
+<circle cx="994" cy="520" r="7" fill="#e8b93a" stroke="#3b3b3b" stroke-width="1.5"/><circle cx="994" cy="520" r="2.8" fill="#2b2b2b"/>
+<circle cx="806" cy="550" r="7" fill="#e8b93a" stroke="#3b3b3b" stroke-width="1.5"/><circle cx="806" cy="550" r="2.8" fill="#2b2b2b"/>
+<circle cx="994" cy="550" r="7" fill="#e8b93a" stroke="#3b3b3b" stroke-width="1.5"/><circle cx="994" cy="550" r="2.8" fill="#2b2b2b"/>
+<circle cx="806" cy="580" r="7" fill="#e8b93a" stroke="#3b3b3b" stroke-width="1.5"/><circle cx="806" cy="580" r="2.8" fill="#2b2b2b"/>
+<circle cx="994" cy="580" r="7" fill="#e8b93a" stroke="#3b3b3b" stroke-width="1.5"/><circle cx="994" cy="580" r="2.8" fill="#2b2b2b"/>
+<circle cx="806" cy="610" r="7" fill="#e8b93a" stroke="#3b3b3b" stroke-width="1.5"/><circle cx="806" cy="610" r="2.8" fill="#2b2b2b"/>
+<circle cx="994" cy="610" r="7" fill="#e8b93a" stroke="#3b3b3b" stroke-width="1.5"/><circle cx="994" cy="610" r="2.8" fill="#2b2b2b"/>
+<circle cx="806" cy="640" r="7" fill="#e8b93a" stroke="#3b3b3b" stroke-width="1.5"/><circle cx="806" cy="640" r="2.8" fill="#2b2b2b"/>
+<circle cx="994" cy="640" r="7" fill="#e8b93a" stroke="#3b3b3b" stroke-width="1.5"/><circle cx="994" cy="640" r="2.8" fill="#2b2b2b"/>
+<circle cx="806" cy="670" r="7" fill="#e8b93a" stroke="#3b3b3b" stroke-width="1.5"/><circle cx="806" cy="670" r="2.8" fill="#2b2b2b"/>
+<circle cx="994" cy="670" r="7" fill="#e8b93a" stroke="#3b3b3b" stroke-width="1.5"/><circle cx="994" cy="670" r="2.8" fill="#2b2b2b"/>
+<circle cx="806" cy="700" r="7" fill="#e8b93a" stroke="#3b3b3b" stroke-width="1.5"/><circle cx="806" cy="700" r="2.8" fill="#2b2b2b"/>
+<circle cx="994" cy="700" r="7" fill="#e8b93a" stroke="#3b3b3b" stroke-width="1.5"/><circle cx="994" cy="700" r="2.8" fill="#2b2b2b"/>
+<circle cx="806" cy="730" r="7" fill="#e8b93a" stroke="#3b3b3b" stroke-width="1.5"/><circle cx="806" cy="730" r="2.8" fill="#2b2b2b"/>
+<circle cx="994" cy="730" r="7" fill="#e8b93a" stroke="#3b3b3b" stroke-width="1.5"/><circle cx="994" cy="730" r="2.8" fill="#2b2b2b"/>
+<circle cx="1380" cy="262" r="7" fill="#e8b93a" stroke="#3b3b3b" stroke-width="1.5"/><circle cx="1380" cy="262" r="2.8" fill="#2b2b2b"/>
+<circle cx="1380" cy="288" r="7" fill="#e8b93a" stroke="#3b3b3b" stroke-width="1.5"/><circle cx="1380" cy="288" r="2.8" fill="#2b2b2b"/>
+<circle cx="1380" cy="314" r="7" fill="#e8b93a" stroke="#3b3b3b" stroke-width="1.5"/><circle cx="1380" cy="314" r="2.8" fill="#2b2b2b"/>
+<circle cx="1380" cy="340" r="7" fill="#e8b93a" stroke="#3b3b3b" stroke-width="1.5"/><circle cx="1380" cy="340" r="2.8" fill="#2b2b2b"/>
+<circle cx="1380" cy="366" r="7" fill="#e8b93a" stroke="#3b3b3b" stroke-width="1.5"/><circle cx="1380" cy="366" r="2.8" fill="#2b2b2b"/>
+<circle cx="1380" cy="622" r="7" fill="#e8b93a" stroke="#3b3b3b" stroke-width="1.5"/><circle cx="1380" cy="622" r="2.8" fill="#2b2b2b"/>
+<circle cx="1380" cy="640" r="7" fill="#e8b93a" stroke="#3b3b3b" stroke-width="1.5"/><circle cx="1380" cy="640" r="2.8" fill="#2b2b2b"/>
+<circle cx="1380" cy="658" r="7" fill="#e8b93a" stroke="#3b3b3b" stroke-width="1.5"/><circle cx="1380" cy="658" r="2.8" fill="#2b2b2b"/>
+<circle cx="1380" cy="742" r="7" fill="#e8b93a" stroke="#3b3b3b" stroke-width="1.5"/><circle cx="1380" cy="742" r="2.8" fill="#2b2b2b"/>
+<circle cx="1380" cy="760" r="7" fill="#e8b93a" stroke="#3b3b3b" stroke-width="1.5"/><circle cx="1380" cy="760" r="2.8" fill="#2b2b2b"/>
+<circle cx="1380" cy="778" r="7" fill="#e8b93a" stroke="#3b3b3b" stroke-width="1.5"/><circle cx="1380" cy="778" r="2.8" fill="#2b2b2b"/>
+<line x1="1160" y1="1196" x2="1200" y2="1196" stroke="#d62020" stroke-width="6"/>
+<text x="1208" y="1201" font-size="15" fill="#1b1b1f" text-anchor="start" font-weight="bold">5 В</text>
+<line x1="1250" y1="1196" x2="1290" y2="1196" stroke="#f08c00" stroke-width="6"/>
+<text x="1298" y="1201" font-size="15" fill="#1b1b1f" text-anchor="start" font-weight="bold">3,3 В</text>
+<line x1="1360" y1="1196" x2="1400" y2="1196" stroke="#1d1d1f" stroke-width="6"/>
+<text x="1408" y="1201" font-size="15" fill="#1b1b1f" text-anchor="start" font-weight="bold">GND</text>
+<text x="1160" y="1232" font-size="14" fill="#444" text-anchor="start" font-weight="normal">Точка на пересечении = соединение</text>
+<text x="1160" y="1254" font-size="14" fill="#444" text-anchor="start" font-weight="normal">Без точки провода не соединены</text>
+<text x="40" y="1190" font-size="14" fill="#333" text-anchor="start" font-weight="normal">Диммер и SSR берите готовыми модулями с гальванической развязкой от сети 230 В.</text>
+<text x="40" y="1212" font-size="14" fill="#333" text-anchor="start" font-weight="normal">VCC диммера и зуммера на схеме 3,3 В; если по паспорту нужно 5 В, берите с шины 5 В.</text>
+<text x="40" y="1234" font-size="14" fill="#333" text-anchor="start" font-weight="normal">DS18B20: три провода (GND, DQ, VDD), на DQ резистор 4,7 кОм к 3,3 В.</text>
+<text x="40" y="1256" font-size="14" fill="#333" text-anchor="start" font-weight="normal">Термопару K подключайте с соблюдением полярности.</text>
+<text x="40" y="1278" font-size="14" fill="#333" text-anchor="start" font-weight="normal">Силовая часть (230 В: вентилятор, насос) на схеме не показана.</text>
+</svg>

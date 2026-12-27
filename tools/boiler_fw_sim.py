@@ -580,7 +580,7 @@ td,th{padding:3px 8px;text-align:left;font-size:13px}table{border-collapse:colla
   <div style="color:var(--mut);font-size:12px;margin-top:6px" id="speednote"></div>
   <div style="display:flex;gap:6px;margin-top:10px;flex-wrap:wrap"><button class="s" id="pause">Пауза</button><button class="s" id="reboot">Перезагрузка МК</button><button class="s" id="reset">Сначала</button><button class="s" id="wipe">Стереть флеш и сначала</button></div></div>
  <div class="card"><h2>Режим работы</h2><div style="display:flex;gap:6px;flex-wrap:wrap">
-  <button class="s" data-mode="work">Работа</button><button class="s" data-mode="kindle">Распалка</button><button class="s" data-mode="stop">Тушение</button><button class="s" data-mode="restart">Перезапуск</button><button class="s" data-mode="off">Отключено</button></div>
+  <button class="s" data-mode="work">Работа</button><button class="s" data-mode="kindle">Растопка</button><button class="s" data-mode="stop">Тушение</button><button class="s" data-mode="restart">Перезапуск</button><button class="s" data-mode="off">Отключено</button></div>
   <div style="color:var(--mut);font-size:12px;margin-top:6px">То же, что команда COM «mode …», пункт меню «РЕЖИМ» и DP115 из приложения.</div></div>
  <div class="card"><h2>Ограничения вентилятора</h2>
   <div class="kv" style="margin-bottom:8px"><div>Потолок по дыму (при &gt; 130 °C)</div><div id="cap_flue"></div><div>Максимум (пункт меню 5, DP116)</div><div id="cap_max"></div><div>Действует</div><div id="cap_eff"></div></div>
@@ -672,7 +672,7 @@ function render(s){
   ['Зуммер (GPIO13)',led(s.pins.buzzer,'warn')+(s.pins.buzzer?'звучит':'тихо')],
   ['Авария',led(v.alarmActive,'bad')+(v.alarmActive?(v.testAlarmForced?'тестовая':v.overheatLatched?'перегрев':v.zcFault?'нет Zero-Cross':'датчик'):'нет')],
   ['Неисправности',['подача','обратка','дым'].map((n,i)=>[v.faultSupply,v.faultReturn,v.faultFlue][i]?'<span class="bad">'+n+'</span>':n).join(' · ')],
-  ['Режим работы',['РАБОТА','РАСПАЛКА','ТУШЕНИЕ','ПЕРЕЗАПУСК','ОТКЛЮЧЕНО'][v.boilerMode]],
+  ['Режим работы',['РАБОТА','РАСТОПКА','ТУШЕНИЕ','ПЕРЕЗАПУСК','ОТКЛЮЧЕНО'][v.boilerMode]],
   ['Меню (uiMode / пункт)',v.uiMode+' / '+(v.uiItem+1)],
   ['Tuya',v.tuyaConnected?'подключено':(v.tuyaInitialized?'нет связи':'не запущено')],
   ['Уставки',v.targetTemp+' / '+v.pumpStartTemp+' / '+v.alarmHysteresis+' / макс. вент. '+v.fanMax+' %'],
@@ -985,9 +985,9 @@ def run_selftest(sketch):
     s.fw.L.emu_tuya_dp(116, 80); s.advance(3)
     check(s.fw.var("fanMax") == 80 and s.fw.var("currentFanPower") == 80, "из приложения (DP116): максимум 80 %%")
     s.serial_in("mode kindle"); s.advance(3)
-    check(s.fw.var("currentFanPower") == 50, "распалка 50 %% не выше максимума 80 %%")
+    check(s.fw.var("currentFanPower") == 50, "растопка 50 %% не выше максимума 80 %%")
     s.serial_in("fanmax 40"); s.advance(3)
-    check(s.fw.var("currentFanPower") == 40, "распалка ограничена максимумом 40 %%")
+    check(s.fw.var("currentFanPower") == 40, "растопка ограничена максимумом 40 %%")
     s.serial_in("mode work"); s.advance(3)
     s.plant.tb = s.settings_target - 5.0; s.advance(3)
     check(s.fw.var("currentFanPower") <= 40, "в работе при ошибке 5 °C вентилятор не выше 40 %%: %d" % s.fw.var("currentFanPower"))
@@ -1038,14 +1038,38 @@ def run_selftest(sketch):
     s = fresh(); s.advance(8)
     s.serial_in("mode kindle"); s.advance(1)
     v = s.fw.vars()
-    check(v["boilerMode"] == 1 and v["currentFanPower"] == 50, "РАСПАЛКА: вентилятор 50 %%, режим %d" % v["boilerMode"])
+    check(v["boilerMode"] == 1 and v["currentFanPower"] == 50, "РАСТОПКА: вентилятор 50 %%, режим %d" % v["boilerMode"])
     t0, t1 = lcd_text(s.snapshot(False))
     s.tap("down")
     t0, t1 = lcd_text(s.snapshot(False)); s.advance(1)
     t0, t1 = lcd_text(s.snapshot(False))
-    s.plant.tb = 41.0
-    s.advance(3)
-    check(s.fw.var("boilerMode") == 0, "РАСПАЛКА заканчивается при подаче 40 °C и переходит в РАБОТА")
+    s.manual["supply"] = 41.0
+    s.advance(100)
+    check(s.fw.var("boilerMode") == 1, "РАСТОПКА: подача 41 °C держится 100 с, ещё рано (нужны 2 минуты)")
+    s.manual["supply"] = 39.0
+    s.advance(10)
+    s.manual["supply"] = 41.0
+    s.advance(100)
+    check(s.fw.var("boilerMode") == 1, "РАСТОПКА: падение ниже 40 °C сбросило отсчёт 2 минут")
+    s.advance(30)
+    check(s.fw.var("boilerMode") == 0, "РАСТОПКА: 40 °C удержаны 2 минуты, переход в РАБОТА")
+    s.manual["supply"] = None
+    # растопка не удалась
+    s = fresh(); s.advance(8)
+    s.manual["supply"] = 30.0
+    s.serial_in("mode kindle"); s.advance(25 * 60)
+    check(s.fw.var("boilerMode") == 1 and not s.fw.var("kindleFailed"), "РАСТОПКА: через 25 минут ещё идёт")
+    s.advance(6 * 60)
+    check(s.fw.var("boilerMode") == 4 and s.fw.var("kindleFailed"), "РАСТОПКА НЕ УДАЛАСЬ через 30 минут, котёл ОТКЛЮЧЕН")
+    t0, t1 = lcd_text(s.snapshot(False))
+    check(norm("РАСТОПКА") in norm(t0) and norm("НЕ УДАЛАСЬ") in norm(t1), "на дисплее: «%s» / «%s»" % (t0, t1))
+    check(s.fw.var("currentFanPower") == 0, "после неудачной растопки вентилятор выключен")
+    s.serial_in("mode kindle"); s.advance(2)
+    check(s.fw.var("boilerMode") == 1 and not s.fw.var("kindleFailed"), "новая растопка сбрасывает сообщение")
+    t0, t1 = lcd_text(s.snapshot(False))
+    check("НЕ УДАЛ" not in t1, "сообщение убрано с дисплея: «%s»" % t1)
+    s = fresh(); s.advance(8)
+    s.plant.tb = 60.0; s.advance(2)
     s.serial_in("mode stop"); s.advance(3)
     v = s.fw.vars()
     check(v["boilerMode"] == 2 and v["currentFanPower"] == 0 and s.fw.L.emu_get_pin(PUMP_PIN) == 1, "ТУШЕНИЕ: вентилятор 0, насос включён")
@@ -1060,13 +1084,13 @@ def run_selftest(sketch):
     check(s.fw.var("boilerMode") == 3 and s.fw.var("currentFanPower") == 0, "ПЕРЕЗАПУСК: сначала тушение")
     s.plant.fuel = 0.0; s.plant.fire = 0.0; s.plant.tb = 38.0
     s.advance(4)
-    check(s.fw.var("boilerMode") == 1, "ПЕРЕЗАПУСК: после остывания распалка")
+    check(s.fw.var("boilerMode") == 1, "ПЕРЕЗАПУСК: после остывания растопка")
     s.serial_in("mode off"); s.advance(3)
     s.boot(); s.advance(2)
     check(s.fw.var("boilerMode") == 4, "режим ОТКЛЮЧЕНО запоминается и после перезагрузки сохраняется")
     s.advance(4)
     s.fw.L.emu_tuya_dp(115, 1); s.advance(1)
-    check(s.fw.var("boilerMode") == 1 and s.fw.dp(115)[0] == 1, "режим из приложения (DP115) включает распалку")
+    check(s.fw.var("boilerMode") == 1 and s.fw.dp(115)[0] == 1, "режим из приложения (DP115) включает растопку")
     s = fresh(); s.advance(6)
     s.tap("enter"); s.tap("down"); s.tap("down"); s.tap("down"); s.tap("enter")
     s.tap("up"); s.tap("enter")

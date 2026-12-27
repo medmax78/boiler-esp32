@@ -1,4 +1,4 @@
-// Version 1.0.3
+// Version 1.0.4
 // История версий: CHANGELOG.md в репозитории. При каждом изменении прошивки увеличивайте номер ниже.
 #include <stdint.h>
 #include <stddef.h>
@@ -36,7 +36,7 @@
 #define TUYA_DEVICE_UUID  "YOUR_DEVICE_UUID"
 #define TUYA_DEVICE_AUTH  "YOUR_DEVICE_AUTH_KEY"
 #ifndef PROJECT_VERSION
-#define PROJECT_VERSION "1.0.3"   // Version 1.0.3
+#define PROJECT_VERSION "1.0.4"   // Version 1.0.4
 #endif
 
 // ==========================================
@@ -81,7 +81,7 @@ static_assert(PAIR_BTN_PIN < 34 || PAIR_BTN_PIN > 39,
 #define DPID_FAN_POWER    107 // Value (Report Only) - Обороты вентилятора (%)
 #define DPID_PUMP_STATE   108 // Bool (Report Only) - Статус насоса
 #define DPID_ALARM        109 // Bool (Report Only) - Авария перегрева
-#define DPID_MODE         115 // Value (Send and Report) - Режим: 0 работа, 1 распалка, 2 тушение, 3 перезапуск, 4 отключено
+#define DPID_MODE         115 // Value (Send and Report) - Режим: 0 работа, 1 растопка, 2 тушение, 3 перезапуск, 4 отключено
 #define DPID_FAN_MAX      116 // Value (Send and Report) - Максимальная мощность вентилятора, % (5..100)
 #define DPID_ALARM_HYST   110 // Value (Send and Report) - Гистерезис аварии, °C (сброс при T <= предел аварии - гистерезис)
 #define DPID_FAULT_SUPPLY 111 // Bool (Report Only) - Неисправность датчика подачи (обрыв/CRC/нет датчика)
@@ -455,12 +455,12 @@ const int maxFanPower    = 100;
 // Режимы работы котла
 // ------------------------------------------
 #define MODE_WORK        0   // РАБОТА: автоматическое поддержание температуры
-#define MODE_KINDLE      1   // РАСПАЛКА: вентилятор фиксированной мощности до прогрева, затем РАБОТА
+#define MODE_KINDLE      1   // РАСТОПКА: вентилятор фиксированной мощности до прогрева, затем РАБОТА
 #define MODE_EXTINGUISH  2   // ТУШЕНИЕ: вентилятор выключен, насос включён, после остывания ОТКЛЮЧЕНО
-#define MODE_RESTART     3   // ПЕРЕЗАПУСК: тушение, затем распалка, затем РАБОТА
+#define MODE_RESTART     3   // ПЕРЕЗАПУСК: тушение, затем растопка, затем РАБОТА
 #define MODE_OFF         4   // ОТКЛЮЧЕНО: вентилятор выключен, насос по своему порогу, защиты работают
 #define MODE_COUNT       5
-static const char* const MODE_NAMES[MODE_COUNT] = {"РАБОТА", "РАСПАЛКА", "ТУШЕНИЕ", "ПЕРЕЗАПУСК", "ОТКЛЮЧЕНО"};
+static const char* const MODE_NAMES[MODE_COUNT] = {"РАБОТА", "РАСТОПКА", "ТУШЕНИЕ", "ПЕРЕЗАПУСК", "ОТКЛЮЧЕНО"};
 
 // Ограничение по температуре дымовых газов: потолок оборотов вентилятора снижается пропорционально,
 // начиная с FLUE_MAX_TEMP - FLUE_SOFT_BAND, на FLUE_CAP_SLOPE % за каждый градус. При настройках
@@ -471,14 +471,17 @@ static const char* const MODE_NAMES[MODE_COUNT] = {"РАБОТА", "РАСПАЛ
 #define FLUE_CAP_SLOPE     3.0f
 static int flueFanCap = 100;                        // текущий потолок оборотов по дыму, %
 
-#define KINDLE_FAN_POWER   50                       // мощность вентилятора при распалке, %
-#define KINDLE_EXIT_TEMP   40                       // распалка заканчивается при подаче >= этой температуры
-#define KINDLE_TIMEOUT_MS  (30UL * 60UL * 1000UL)   // или по истечении этого времени
+#define KINDLE_FAN_POWER   50                       // мощность вентилятора при растопке, %
+#define KINDLE_EXIT_TEMP   40                       // растопка удалась, если подача >= этой температуры (предел погасания)
+#define KINDLE_HOLD_MS     (2UL * 60UL * 1000UL)    // и не опускалась ниже неё в течение этого времени (время растопки)
+#define KINDLE_TIMEOUT_MS  (30UL * 60UL * 1000UL)   // за это время не удалось: «РАСТОПКА НЕ УДАЛАСЬ», котёл переходит в ОТКЛЮЧЕНО
 #define EXT_EXIT_SUPPLY    40                       // тушение заканчивается при подаче <= этой температуры
 #define EXT_TIMEOUT_MS     (120UL * 60UL * 1000UL)  // или по истечении этого времени
 
 static uint8_t boilerMode = MODE_WORK;
 static unsigned long modeStartMs = 0;
+static unsigned long kindleHotSinceMs = 0;           // с какого момента подача держится не ниже KINDLE_EXIT_TEMP (0 = не держится)
+static bool kindleFailed = false;                    // растопка не удалась (сообщение на дисплее до смены режима)
 
 float tempSupply      = 20.0f;
 float tempReturn      = 20.0f;
@@ -851,11 +854,13 @@ void sendTelemetryToTuya() {
 }
 
 // Смена режима работы. РАБОТА и ОТКЛЮЧЕНО запоминаются во флеш: после включения питания котёл вернётся в них.
-// РАСПАЛКА, ТУШЕНИЕ и ПЕРЕЗАПУСК временные и сами переходят дальше.
+// РАСТОПКА, ТУШЕНИЕ и ПЕРЕЗАПУСК временные и сами переходят дальше.
 void setBoilerMode(uint8_t m, const char* why) {
   if (m >= MODE_COUNT || m == boilerMode) return;
   boilerMode = m;
   modeStartMs = millis();
+  kindleHotSinceMs = 0;
+  kindleFailed = false;
   isPurging = false;
   if (m == MODE_OFF) settings.boilerEnabled = false;
   else if (m != MODE_EXTINGUISH) settings.boilerEnabled = true;
@@ -977,7 +982,7 @@ void printDebugHelp() {
   Serial.println("  dbg <0|1>          - выключить/включить подробный лог цикла");
   Serial.println("  fanmax <5..100>   - ограничение максимальной мощности вентилятора, %");
   Serial.println("  lcd                - состояние ЖК-дисплея 1602 и меню");
-  Serial.println("  mode <0..4|work|kindle|stop|restart|off> - режим: работа, распалка, тушение, перезапуск, отключено");
+  Serial.println("  mode <0..4|work|kindle|stop|restart|off> - режим: работа, растопка, тушение, перезапуск, отключено");
   Serial.println("====================================\n");
 }
 
@@ -1281,12 +1286,21 @@ void controlBoiler() {
   {
     unsigned long nowM = millis();
     if (boilerMode == MODE_KINDLE) {
-      if (supplySensorOk && tempSupply >= (float)KINDLE_EXIT_TEMP) setBoilerMode(MODE_WORK, "котёл прогрет");
-      else if (nowM - modeStartMs >= KINDLE_TIMEOUT_MS) setBoilerMode(MODE_WORK, "время распалки вышло");
+      if (supplySensorOk && tempSupply >= (float)KINDLE_EXIT_TEMP) {
+        if (kindleHotSinceMs == 0) kindleHotSinceMs = nowM ? nowM : 1;
+        if (nowM - kindleHotSinceMs >= KINDLE_HOLD_MS) setBoilerMode(MODE_WORK, "котёл прогрет, растопка удалась");
+      } else {
+        kindleHotSinceMs = 0;           // опустилась ниже предела: отсчёт 2 минут начинается заново
+      }
+      if (boilerMode == MODE_KINDLE && nowM - modeStartMs >= KINDLE_TIMEOUT_MS) {
+        setBoilerMode(MODE_OFF, "растопка не удалась");
+        kindleFailed = true;
+        Serial.println("[MODE] РАСТОПКА НЕ УДАЛАСЬ: подача не удержалась выше предела 2 минуты за 30 минут. Начните растопку сначала.");
+      }
     } else if (boilerMode == MODE_EXTINGUISH || boilerMode == MODE_RESTART) {
       bool cooled = supplySensorOk && tempSupply <= (float)EXT_EXIT_SUPPLY;
       if (cooled || nowM - modeStartMs >= EXT_TIMEOUT_MS) {
-        if (boilerMode == MODE_RESTART) setBoilerMode(MODE_KINDLE, "котёл остыл, распалка");
+        if (boilerMode == MODE_RESTART) setBoilerMode(MODE_KINDLE, "котёл остыл, растопка");
         else setBoilerMode(MODE_OFF, "котёл остыл");
       }
     }
@@ -1688,6 +1702,9 @@ static void uiRender() {
       else if (sensFault[SENS_FLUE]) why = "ДАТЧИК ДЫМА";
       else if (zcFault) why = "НЕТ ZERO-CROSS";
       snprintf(b, sizeof(b), "%s", why);
+    } else if (kindleFailed) {
+      snprintf(a, sizeof(a), "РАСТОПКА");
+      snprintf(b, sizeof(b), "НЕ УДАЛАСЬ");
     } else if (uiPage == 0) {
       uiFmtTemp(t1, sizeof(t1), tempSupply, supplySensorOk);
       snprintf(a, sizeof(a), "КОТЕЛ %s C", t1);

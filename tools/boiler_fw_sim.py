@@ -57,19 +57,22 @@ EV_BIND, EV_ACTIVATED, EV_CONNECTED, EV_DISCONNECTED, EV_TIME, EV_DP = 1, 2, 3, 
 # ======================================================================
 # Сборка библиотеки
 # ======================================================================
-def find_compiler():
+def find_compilers():
+    """Все пригодные компиляторы по порядку предпочтения."""
+    res = []
     for n in ("g++", "clang++"):
         p = shutil.which(n)
         if p:
-            return [p], "gnu", n
-    if shutil.which("cl"):
-        return ["cl"], "msvc", "cl"
+            res.append(([p], "gnu", n))
+    # cl годится только из «Developer Command Prompt» (там задана переменная INCLUDE)
+    if shutil.which("cl") and os.environ.get("INCLUDE"):
+        res.append((["cl"], "msvc", "cl"))
     try:
         import ziglang  # noqa: F401
-        return [sys.executable, "-m", "ziglang", "c++"], "gnu", "zig c++"
+        res.append(([sys.executable, "-m", "ziglang", "c++"], "gnu", "zig c++"))
     except ImportError:
         pass
-    return None, None, None
+    return res
 
 
 def build_lib(sketch, force=False):
@@ -86,8 +89,8 @@ def build_lib(sketch, force=False):
     out = os.path.join(BUILD, "boiler_fw_%s%s" % (h.hexdigest()[:10], ext))
     if os.path.exists(out) and not force:
         return out
-    cc, kind, name = find_compiler()
-    if not cc:
+    comps = find_compilers()
+    if not comps:
         sys.exit("Не найден компилятор C++. Установите один из вариантов:\n"
                  "  1) pip install ziglang   (проще всего, ничего больше не нужно)\n"
                  "  2) MSYS2 или w64devkit (g++), добавьте в PATH\n"
@@ -95,19 +98,26 @@ def build_lib(sketch, force=False):
     gen = os.path.join(BUILD, "unit.cpp")
     with open(gen, "w", encoding="utf-8") as fh:
         fh.write('#define EMU_SKETCH "%s"\n#include "%s"\n' % (sketch.replace("\\", "/"), os.path.join(EMU, "host.cpp").replace("\\", "/")))
-    if kind == "gnu":
-        cmd = cc + ["-std=gnu++17", "-O2", "-shared", "-w", "-Wno-narrowing", "-I", stubs, gen, "-o", out]
-        if not IS_WIN:
-            # hidden: иначе inline-переменные модели железа становятся общими для всех загруженных копий
-            cmd[len(cc):len(cc)] = ["-fPIC", "-fvisibility=hidden"]
+    errors = []
+    for cc, kind, name in comps:
+        if kind == "gnu":
+            cmd = cc + ["-std=gnu++17", "-O2", "-shared", "-w", "-Wno-narrowing", "-I", stubs, gen, "-o", out]
+            if not IS_WIN:
+                # hidden: иначе inline-переменные модели железа становятся общими для всех загруженных копий
+                cmd[len(cc):len(cc)] = ["-fPIC", "-fvisibility=hidden"]
+            else:
+                cmd += ["-static-libgcc", "-static-libstdc++"]
         else:
-            cmd += ["-static-libgcc", "-static-libstdc++"]
+            cmd = cc + ["/nologo", "/LD", "/EHsc", "/std:c++17", "/utf-8", "/O2", "/w", "/I", stubs, gen, "/Fe:" + out]
+        print("Сборка прошивки для ПК (%s)..." % name, flush=True)
+        r = subprocess.run(cmd, cwd=BUILD, capture_output=True, text=True, encoding="utf-8", errors="replace")
+        if r.returncode == 0 and os.path.exists(out):
+            break
+        errors.append("--- %s ---\n%s%s" % (name, r.stdout or "", r.stderr or ""))
+        print("  не получилось, пробую следующий компилятор" if name != comps[-1][2] else "  не получилось", flush=True)
     else:
-        cmd = cc + ["/nologo", "/LD", "/EHsc", "/std:c++20", "/utf-8", "/O2", "/w", "/I", stubs, gen, "/Fe:" + out]
-    print("Сборка прошивки для ПК (%s)..." % name, flush=True)
-    r = subprocess.run(cmd, cwd=BUILD, capture_output=True, text=True, encoding="utf-8", errors="replace")
-    if r.returncode != 0 or not os.path.exists(out):
-        sys.exit("Ошибка компиляции:\n" + (r.stdout or "") + (r.stderr or ""))
+        sys.exit("Ошибка компиляции:\n" + "\n".join(errors) +
+                 "\n\nПроще всего: pip install ziglang  и запустить снова.")
     for f in os.listdir(BUILD):
         if f.startswith("boiler_fw_") and f.endswith(ext) and os.path.join(BUILD, f) != out and "_inst" not in f:
             try:

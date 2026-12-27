@@ -584,7 +584,7 @@ td,th{padding:3px 8px;text-align:left;font-size:13px}table{border-collapse:colla
   <div style="color:var(--mut);font-size:12px;margin-top:6px">То же, что команда COM «mode …», пункт меню «РЕЖИМ» и DP115 из приложения.</div></div>
  <div class="card"><h2>Ограничения вентилятора</h2>
   <div class="kv" style="margin-bottom:8px"><div>Потолок по дыму (при &gt; 130 °C)</div><div id="cap_flue"></div><div>Максимум (пункт меню 5, DP116)</div><div id="cap_max"></div><div>Действует</div><div id="cap_eff"></div></div>
-  <label>Максимум вентилятора: <b id="fm_v"></b> %</label><input type="range" id="fm" min="30" max="100" step="1" value="100">
+  <label>Максимум вентилятора: <b id="fm_v"></b> %</label><input type="range" id="fm" min="5" max="100" step="1" value="100">
   <div style="color:var(--mut);font-size:12px;margin-top:6px">Ползунок отправляет прошивке команду <code>fanmax N</code>. Потолок по дыму прошивка считает сама: 100 % до 130 °C, 40 % при 150 °C, 5 % от 162 °C. Задайте температуру дыма ползунком «Температуры вручную».</div></div>
  <div class="card"><h2>Неисправности и обстоятельства</h2>
   <label class="chk"><input type="checkbox" data-f="supply"> обрыв DS18B20 подачи</label>
@@ -976,8 +976,12 @@ def run_selftest(sketch):
     v = s.fw.vars()
     check(v["fanMax"] == 60 and v["currentFanPower"] == 60, "fanmax 60: холодный котёл, вентилятор ограничен 60 %%, команда %d %%" % v["currentFanPower"])
     check(abs(s.fan_eff * 100 - nominal_conduction(60) * 100) < 12, "на нагрузке %.0f %% (по формуле %.0f %%)" % (s.fan_eff * 100, nominal_conduction(60) * 100))
-    s.serial_in("fanmax 10"); s.advance(1)
-    check(s.fw.var("fanMax") == 30, "значение ниже 30 поднимается до 30")
+    s.serial_in("fanmax 1"); s.advance(1)
+    check(s.fw.var("fanMax") == 5, "значение ниже 5 поднимается до 5")
+    s.advance(3)
+    check(s.fw.var("currentFanPower") == 5, "максимум 5 %%: вентилятор %d %%" % s.fw.var("currentFanPower"))
+    s.serial_in("fanmax 10"); s.advance(3)
+    check(s.fw.var("fanMax") == 10 and s.fw.var("currentFanPower") == 10, "максимум 10 %%")
     s.fw.L.emu_tuya_dp(116, 80); s.advance(3)
     check(s.fw.var("fanMax") == 80 and s.fw.var("currentFanPower") == 80, "из приложения (DP116): максимум 80 %%")
     s.serial_in("mode kindle"); s.advance(3)

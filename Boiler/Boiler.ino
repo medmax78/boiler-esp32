@@ -1,4 +1,4 @@
-// Version 1.0.2
+// Version 1.0.3
 // История версий: CHANGELOG.md в репозитории. При каждом изменении прошивки увеличивайте номер ниже.
 #include <stdint.h>
 #include <stddef.h>
@@ -36,7 +36,7 @@
 #define TUYA_DEVICE_UUID  "YOUR_DEVICE_UUID"
 #define TUYA_DEVICE_AUTH  "YOUR_DEVICE_AUTH_KEY"
 #ifndef PROJECT_VERSION
-#define PROJECT_VERSION "1.0.2"   // Version 1.0.2
+#define PROJECT_VERSION "1.0.3"   // Version 1.0.3
 #endif
 
 // ==========================================
@@ -82,7 +82,7 @@ static_assert(PAIR_BTN_PIN < 34 || PAIR_BTN_PIN > 39,
 #define DPID_PUMP_STATE   108 // Bool (Report Only) - Статус насоса
 #define DPID_ALARM        109 // Bool (Report Only) - Авария перегрева
 #define DPID_MODE         115 // Value (Send and Report) - Режим: 0 работа, 1 распалка, 2 тушение, 3 перезапуск, 4 отключено
-#define DPID_FAN_MAX      116 // Value (Send and Report) - Максимальная мощность вентилятора, % (30..100)
+#define DPID_FAN_MAX      116 // Value (Send and Report) - Максимальная мощность вентилятора, % (5..100)
 #define DPID_ALARM_HYST   110 // Value (Send and Report) - Гистерезис аварии, °C (сброс при T <= предел аварии - гистерезис)
 #define DPID_FAULT_SUPPLY 111 // Bool (Report Only) - Неисправность датчика подачи (обрыв/CRC/нет датчика)
 #define DPID_FAULT_RETURN 112 // Bool (Report Only) - Неисправность датчика обратки
@@ -434,7 +434,7 @@ struct BoilerSettings {
   int targetTemp;
   int pumpStartTemp;
   int alarmHysteresis;
-  int fanMax;          // ограничение максимальной мощности вентилятора, % (30..100)
+  int fanMax;          // ограничение максимальной мощности вентилятора, % (5..100)
 };
 
 BoilerSettings settings = {
@@ -675,7 +675,7 @@ void loadBoilerSettings() {
       settings.targetTemp    = constrain((int)st.targetTemp, 45, 85);
       settings.pumpStartTemp = constrain((int)st.pumpStartTemp, 30, 65);
       settings.alarmHysteresis = constrain((int)st.alarmHyst, 2, 20);
-      settings.fanMax = (st.fanMax == 0) ? 100 : constrain((int)st.fanMax, 30, 100);
+      settings.fanMax = (st.fanMax == 0) ? 100 : constrain((int)st.fanMax, 5, 100);
       Serial.println("[KV] Уставки прочитаны из флеш-памяти");
     } else {
       Serial.println("[KV] Данные повреждены, значения по умолчанию");
@@ -884,7 +884,7 @@ void applyDpValue(int dpid, int value) {
     settings.pumpStartTemp = constrain(value, 30, 65);
     changed = true;
   } else if (dpid == DPID_FAN_MAX) {
-    settings.fanMax = constrain(value, 30, 100);
+    settings.fanMax = constrain(value, 5, 100);
     changed = true;
   } else if (dpid == DPID_ALARM_HYST) {
     settings.alarmHysteresis = constrain(value, 2, 20);
@@ -975,7 +975,7 @@ void printDebugHelp() {
   Serial.println("  set <target> <pump>- задать целевую T (45..85) и старт насоса (30..65)");
   Serial.println("  hyst <2..20>       - гистерезис аварии: сброс при T <= (уставка + 10) - значение");
   Serial.println("  dbg <0|1>          - выключить/включить подробный лог цикла");
-  Serial.println("  fanmax <30..100>   - ограничение максимальной мощности вентилятора, %");
+  Serial.println("  fanmax <5..100>   - ограничение максимальной мощности вентилятора, %");
   Serial.println("  lcd                - состояние ЖК-дисплея 1602 и меню");
   Serial.println("  mode <0..4|work|kindle|stop|restart|off> - режим: работа, распалка, тушение, перезапуск, отключено");
   Serial.println("====================================\n");
@@ -1075,7 +1075,7 @@ void handleSerialCommand(char* line) {
     else if ((uint8_t)m == boilerMode) Serial.println("[COM] Этот режим уже включён");
     else setBoilerMode((uint8_t)m, "команда COM");
   } else if (strncmp(line, "fanmax ", 7) == 0) {
-    settings.fanMax = constrain(atoi(line + 7), 30, 100);
+    settings.fanMax = constrain(atoi(line + 7), 5, 100);
     saveBoilerSettings();
     sendTelemetryToTuya();
     char fb[96];
@@ -1607,7 +1607,7 @@ static void uiItemRange(uint8_t it, int* lo, int* hi) {
     case 1: *lo = 30; *hi = 65; break;
     case 2: *lo = 2;  *hi = 20; break;
     case 3: *lo = 0;  *hi = MODE_COUNT - 1; break;
-    case 4: *lo = 30; *hi = 100; break;
+    case 4: *lo = 5;  *hi = 100; break;
     default: *lo = 0; *hi = 1; break;
   }
 }
@@ -1618,7 +1618,7 @@ static void uiItemCommit(uint8_t it, int val) {
     case 1: settings.pumpStartTemp = constrain(val, 30, 65); break;
     case 2: settings.alarmHysteresis = constrain(val, 2, 20); break;
     case 3: setBoilerMode((uint8_t)constrain(val, 0, MODE_COUNT - 1), "из меню"); return;
-    case 4: settings.fanMax = constrain(val, 30, 100); break;
+    case 4: settings.fanMax = constrain(val, 5, 100); break;
     default: return;
   }
   saveBoilerSettings();

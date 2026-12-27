@@ -5,6 +5,7 @@
 #include <stdlib.h>
 #include <math.h>
 #include <max6675.h>
+#include <Wire.h>
 #include "TuyaIoT.h"
 #include <Log.h>
 
@@ -57,6 +58,14 @@ static_assert(PAIR_BTN_PIN < 34 || PAIR_BTN_PIN > 39,
 #define MAX6675_SO        19
 #define MAX6675_CS        5
 #define MAX6675_SCK       18
+
+// ЖК-дисплей 1602 с I2C-переходником (PCF8574) и 4 кнопки меню (между пином и GND)
+#define LCD_SDA_PIN       21
+#define LCD_SCL_PIN       22
+#define UI_BTN_UP         32
+#define UI_BTN_DOWN       33
+#define UI_BTN_ENTER      16
+#define UI_BTN_EXIT       17
 
 // ==========================================
 // 3. ТОЧКИ ДАННЫХ TUYA (CUSTOM FUNCTIONS 101-109)
@@ -875,6 +884,8 @@ bool initTuyaClient() {
 // ==========================================
 // 9. МОНИТОРИНГ ОТЛАДКИ ЧЕРЕЗ COM-ПОРТ
 // ==========================================
+void lcdPrintInfo();
+
 void printDebugHelp() {
   Serial.println("\n=== КОМАНДЫ ОТЛАДКИ COM (115200) ===");
   Serial.println("  help / ?           - список команд");
@@ -888,6 +899,7 @@ void printDebugHelp() {
   Serial.println("  set <target> <pump>- задать целевую T (45..85) и старт насоса (30..65)");
   Serial.println("  hyst <2..20>       - гистерезис аварии: сброс при T <= 88 - значение");
   Serial.println("  dbg <0|1>          - выключить/включить подробный лог цикла");
+  Serial.println("  lcd                - состояние ЖК-дисплея 1602 и меню");
   Serial.println("====================================\n");
 }
 
@@ -958,6 +970,8 @@ void handleSerialCommand(char* line) {
     snprintf(bt, sizeof(bt), "[COM] Кнопка GPIO%d: %s\n", (int)PAIR_BTN_PIN,
              (digitalRead(PAIR_BTN_PIN) == LOW) ? "LOW" : "HIGH");
     Serial.print(bt);
+  } else if (strcmp(line, "lcd") == 0) {
+    lcdPrintInfo();
   } else if (strcmp(line, "scan") == 0) {
     initDs18b20Sensors();
   } else if (strcmp(line, "purge") == 0) {
@@ -1185,6 +1199,412 @@ void controlBoiler() {
 }
 
 // ==========================================
+// 10б. ЖК-ДИСПЛЕЙ 1602 (I2C, PCF8574) С КИРИЛЛИЦЕЙ И МЕНЮ НА 4 КНОПКАХ
+// ==========================================
+// Кириллица работает на любом HD44780 (ПЗУ A00 и A02): буквы, похожие на латинские,
+// выводятся латинскими, остальные рисуются в 8 пользовательских символах (CGRAM).
+// Текст всегда выводится ЗАГЛАВНЫМИ. На одном экране может быть не более 8 разных
+// «нарисованных» букв (Б Г Д Ж И Й Л П Ф Ц Ч Ш Щ Ъ Ы Ь Э Ю Я); лишние показываются как "?".
+// Обновление экрана неблокирующее: за один проход цикла пишется один символ, чтобы
+// не мешать диммеру (импульс симистора формируется в loop()).
+#define LCD_COLS 16
+#define LCD_ROWS 2
+#define LCD_RS   0x01
+#define LCD_EN   0x04
+#define LCD_BL   0x08
+
+static uint8_t  lcdAddr = 0;                        // 0 = дисплей не найден
+static bool     lcdReady = false;
+static uint16_t lcdWant[LCD_ROWS][LCD_COLS];        // нужный текст (коды Unicode)
+static uint8_t  lcdCell[LCD_ROWS][LCD_COLS];        // байты для контроллера
+static uint8_t  lcdShown[LCD_ROWS][LCD_COLS];       // что показано сейчас (0xFF = неизвестно)
+static uint16_t lcdSlotCp[8];                       // какая буква лежит в каждом слоте CGRAM
+static uint8_t  lcdSlotDirty = 0;                   // слоты, которые надо перезаписать
+static uint8_t  lcdCgRow = 0;
+static int8_t   lcdCurRow = -1, lcdCurCol = -1;
+static uint8_t  lcdScan = 0;
+
+struct LcdGlyph { uint16_t cp; uint8_t row[8]; };
+static const LcdGlyph LCD_GLYPHS[] = {
+  {0x0411, {0x1F, 0x10, 0x10, 0x1E, 0x11, 0x11, 0x1E, 0x00}},  // Б
+  {0x0413, {0x1F, 0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x00}},  // Г
+  {0x0414, {0x07, 0x09, 0x09, 0x09, 0x09, 0x1F, 0x11, 0x11}},  // Д
+  {0x0416, {0x15, 0x15, 0x15, 0x0E, 0x15, 0x15, 0x15, 0x00}},  // Ж
+  {0x0418, {0x11, 0x11, 0x13, 0x15, 0x19, 0x11, 0x11, 0x00}},  // И
+  {0x0419, {0x0A, 0x04, 0x11, 0x13, 0x15, 0x19, 0x11, 0x00}},  // Й
+  {0x041B, {0x07, 0x09, 0x09, 0x09, 0x09, 0x09, 0x11, 0x00}},  // Л
+  {0x041F, {0x1F, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x00}},  // П
+  {0x0424, {0x04, 0x0E, 0x15, 0x15, 0x15, 0x0E, 0x04, 0x00}},  // Ф
+  {0x0426, {0x12, 0x12, 0x12, 0x12, 0x12, 0x1F, 0x01, 0x00}},  // Ц
+  {0x0427, {0x11, 0x11, 0x11, 0x0F, 0x01, 0x01, 0x01, 0x00}},  // Ч
+  {0x0428, {0x15, 0x15, 0x15, 0x15, 0x15, 0x15, 0x1F, 0x00}},  // Ш
+  {0x0429, {0x15, 0x15, 0x15, 0x15, 0x15, 0x15, 0x1F, 0x01}},  // Щ
+  {0x042A, {0x18, 0x08, 0x08, 0x0E, 0x09, 0x09, 0x0E, 0x00}},  // Ъ
+  {0x042B, {0x11, 0x11, 0x11, 0x19, 0x15, 0x15, 0x19, 0x00}},  // Ы
+  {0x042C, {0x10, 0x10, 0x10, 0x1E, 0x11, 0x11, 0x1E, 0x00}},  // Ь
+  {0x042D, {0x0E, 0x11, 0x01, 0x07, 0x01, 0x11, 0x0E, 0x00}},  // Э
+  {0x042E, {0x12, 0x15, 0x15, 0x1D, 0x15, 0x15, 0x12, 0x00}},  // Ю
+  {0x042F, {0x0F, 0x11, 0x11, 0x0F, 0x05, 0x09, 0x11, 0x00}},  // Я
+};
+#define LCD_GLYPH_COUNT (sizeof(LCD_GLYPHS) / sizeof(LCD_GLYPHS[0]))
+
+static const LcdGlyph* lcdGlyphFor(uint16_t cp) {
+  for (size_t i = 0; i < LCD_GLYPH_COUNT; i++) {
+    if (LCD_GLYPHS[i].cp == cp) return &LCD_GLYPHS[i];
+  }
+  return NULL;
+}
+
+// Буквы, которые выглядят как латинские
+static char lcdLookalike(uint16_t cp) {
+  switch (cp) {
+    case 0x0410: return 'A';  case 0x0412: return 'B';  case 0x0415: return 'E';
+    case 0x041A: return 'K';  case 0x041C: return 'M';  case 0x041D: return 'H';
+    case 0x041E: return 'O';  case 0x0420: return 'P';  case 0x0421: return 'C';
+    case 0x0422: return 'T';  case 0x0425: return 'X';  case 0x0423: return 'Y';
+    case 0x0417: return '3';
+    default: return 0;
+  }
+}
+
+// строчные -> заглавные, Ё -> Е
+static uint16_t lcdFold(uint16_t cp) {
+  if (cp >= 0x0430 && cp <= 0x044F) return cp - 0x20;
+  if (cp == 0x0451 || cp == 0x0401) return 0x0415;
+  return cp;
+}
+
+static bool lcdNibble(uint8_t n) {
+  uint8_t v = (n & 0xF0) | LCD_BL;
+  Wire.beginTransmission(lcdAddr);
+  Wire.write((uint8_t)(v | LCD_EN));
+  Wire.write(v);
+  return Wire.endTransmission() == 0;
+}
+
+// Один байт целиком за одну I2C-транзакцию (старший и младший полубайт)
+static bool lcdSend(uint8_t val, uint8_t rs) {
+  uint8_t hi = (val & 0xF0) | rs | LCD_BL;
+  uint8_t lo = ((val << 4) & 0xF0) | rs | LCD_BL;
+  Wire.beginTransmission(lcdAddr);
+  Wire.write((uint8_t)(hi | LCD_EN));
+  Wire.write(hi);
+  Wire.write((uint8_t)(lo | LCD_EN));
+  Wire.write(lo);
+  return Wire.endTransmission() == 0;
+}
+
+static void lcdPutUtf8(uint8_t row, uint8_t col, const char* s) {
+  while (*s && col < LCD_COLS) {
+    uint8_t b = (uint8_t)*s++;
+    uint16_t cp;
+    if (b < 0x80) {
+      cp = b;
+    } else if ((b == 0xD0 || b == 0xD1) && *s) {
+      cp = (uint16_t)(((b & 0x1F) << 6) | ((uint8_t)*s++ & 0x3F));
+    } else if (b >= 0xC0) {
+      while (((uint8_t)*s & 0xC0) == 0x80) s++;   // прочие многобайтные символы -> "?"
+      cp = '?';
+    } else {
+      continue;                                    // лишний байт продолжения
+    }
+    lcdWant[row][col++] = lcdFold(cp);
+  }
+}
+
+static void lcdSetLine(uint8_t row, const char* s) {
+  for (uint8_t c = 0; c < LCD_COLS; c++) lcdWant[row][c] = ' ';
+  lcdPutUtf8(row, 0, s);
+}
+
+// Превращает нужный текст в байты контроллера и распределяет слоты CGRAM
+static void lcdCommit() {
+  bool used[8] = {false, false, false, false, false, false, false, false};
+  for (uint8_t r = 0; r < LCD_ROWS; r++) {
+    for (uint8_t c = 0; c < LCD_COLS; c++) {
+      uint16_t cp = lcdWant[r][c];
+      uint8_t out;
+      if (cp >= 0x20 && cp < 0x7F && cp != '\\') {
+        out = (uint8_t)cp;
+      } else if (lcdLookalike(cp)) {
+        out = (uint8_t)lcdLookalike(cp);
+      } else if (lcdGlyphFor(cp)) {
+        out = 0xFE;                                // нужен слот, назначим ниже
+        for (uint8_t s = 0; s < 8; s++) {
+          if (lcdSlotCp[s] == cp) { used[s] = true; out = s; break; }
+        }
+      } else {
+        out = '?';
+      }
+      lcdCell[r][c] = out;
+    }
+  }
+  for (uint8_t r = 0; r < LCD_ROWS; r++) {
+    for (uint8_t c = 0; c < LCD_COLS; c++) {
+      if (lcdCell[r][c] != 0xFE) continue;
+      uint16_t cp = lcdWant[r][c];
+      uint8_t found = 0xFF;
+      for (uint8_t s = 0; s < 8; s++) {
+        if (lcdSlotCp[s] == cp) { found = s; break; }   // слот назначен в этом же проходе
+      }
+      if (found == 0xFF) {
+        for (uint8_t s = 0; s < 8; s++) {
+          if (!used[s]) { found = s; lcdSlotCp[s] = cp; lcdSlotDirty |= (uint8_t)(1U << s); lcdCgRow = 0; break; }
+        }
+      }
+      if (found == 0xFF) { lcdCell[r][c] = '?'; }
+      else { used[found] = true; lcdCell[r][c] = found; }
+    }
+  }
+}
+
+// Один шаг обновления экрана (не более одной короткой I2C-транзакции)
+static void lcdTick() {
+  if (!lcdReady) return;
+  if (lcdSlotDirty) {
+    uint8_t s = 0;
+    while (!(lcdSlotDirty & (1U << s))) s++;
+    const LcdGlyph* g = lcdGlyphFor(lcdSlotCp[s]);
+    lcdSend((uint8_t)(0x40 | (s << 3) | lcdCgRow), 0);
+    lcdSend(g ? g->row[lcdCgRow] : 0, LCD_RS);
+    lcdCurRow = -1;
+    if (++lcdCgRow >= 8) { lcdCgRow = 0; lcdSlotDirty &= (uint8_t)~(1U << s); }
+    return;
+  }
+  for (uint8_t k = 0; k < LCD_ROWS * LCD_COLS; k++) {
+    uint8_t i = (uint8_t)((lcdScan + k) % (LCD_ROWS * LCD_COLS));
+    uint8_t r = i / LCD_COLS, c = i % LCD_COLS;
+    if (lcdShown[r][c] == lcdCell[r][c]) continue;
+    if (lcdCurRow != (int8_t)r || lcdCurCol != (int8_t)c) {
+      lcdSend((uint8_t)(0x80 | (r ? 0x40 : 0x00) | c), 0);
+    }
+    lcdSend(lcdCell[r][c], LCD_RS);
+    lcdShown[r][c] = lcdCell[r][c];
+    lcdCurRow = (int8_t)r;
+    lcdCurCol = (int8_t)(c + 1);
+    if (lcdCurCol >= LCD_COLS) lcdCurRow = -1;
+    lcdScan = (uint8_t)((i + 1) % (LCD_ROWS * LCD_COLS));
+    return;
+  }
+}
+
+static void lcdInit() {
+  Wire.begin(LCD_SDA_PIN, LCD_SCL_PIN);
+  Wire.setClock(100000);
+  const uint8_t cands[2] = {0x27, 0x3F};
+  lcdAddr = 0;
+  for (uint8_t i = 0; i < 2; i++) {
+    Wire.beginTransmission(cands[i]);
+    if (Wire.endTransmission() == 0) { lcdAddr = cands[i]; break; }
+  }
+  if (!lcdAddr) {
+    Serial.println("[LCD] Дисплей не найден на I2C (адреса 0x27 и 0x3F): проверьте SDA=GPIO21, SCL=GPIO22, питание 5 В");
+    return;
+  }
+  delay(50);
+  lcdNibble(0x30); delay(5);
+  lcdNibble(0x30); delay(1);
+  lcdNibble(0x30); delay(1);
+  lcdNibble(0x20); delay(1);
+  lcdSend(0x28, 0);              // 4 бита, 2 строки, шрифт 5x8
+  lcdSend(0x08, 0);              // дисплей выключен
+  lcdSend(0x01, 0); delay(3);    // очистка
+  lcdSend(0x06, 0);              // курсор вправо
+  lcdSend(0x0C, 0);              // дисплей включён, курсор скрыт
+  for (uint8_t r = 0; r < LCD_ROWS; r++) {
+    for (uint8_t c = 0; c < LCD_COLS; c++) { lcdShown[r][c] = 0xFF; lcdWant[r][c] = ' '; lcdCell[r][c] = ' '; }
+  }
+  for (uint8_t s = 0; s < 8; s++) lcdSlotCp[s] = 0;
+  lcdReady = true;
+  char b[64];
+  snprintf(b, sizeof(b), "[LCD] Дисплей 1602 найден, I2C 0x%02X\n", (unsigned)lcdAddr);
+  Serial.print(b);
+}
+
+// ------------------------------------------
+// Меню: 4 кнопки (вверх, вниз, ввод, выход)
+// ------------------------------------------
+#define UI_ITEM_COUNT   5
+#define UI_IDLE_HOME_MS 30000UL
+
+static const uint8_t UI_PINS[4] = {UI_BTN_UP, UI_BTN_DOWN, UI_BTN_ENTER, UI_BTN_EXIT};
+static const char* const UI_NAMES[UI_ITEM_COUNT] = {"ЦЕЛЬ ПОДАЧИ", "СТАРТ НАСОСА", "ГИСТЕРЕЗИС", "НАДДУВ", "СВЯЗЬ TUYA"};
+
+static uint8_t uiMode = 0;       // 0 = главный экран, 1 = меню, 2 = изменение значения
+static uint8_t uiPage = 0;       // страница главного экрана
+static uint8_t uiItem = 0;
+static int     uiEditVal = 0;
+static unsigned long uiLastActMs = 0, uiLastDrawMs = 0;
+static bool    uiBtnRaw[4] = {true, true, true, true};
+static bool    uiBtnState[4] = {true, true, true, true};
+static unsigned long uiBtnChg[4], uiBtnPress[4], uiBtnRep[4];
+
+static int uiItemValue(uint8_t it) {
+  switch (it) {
+    case 0: return settings.targetTemp;
+    case 1: return settings.pumpStartTemp;
+    case 2: return settings.alarmHysteresis;
+    case 3: return settings.boilerEnabled ? 1 : 0;
+    default: return 0;
+  }
+}
+
+static void uiItemRange(uint8_t it, int* lo, int* hi) {
+  switch (it) {
+    case 0: *lo = 45; *hi = 85; break;
+    case 1: *lo = 30; *hi = 65; break;
+    case 2: *lo = 2;  *hi = 20; break;
+    default: *lo = 0; *hi = 1; break;
+  }
+}
+
+static void uiItemCommit(uint8_t it, int val) {
+  switch (it) {
+    case 0: settings.targetTemp = constrain(val, 45, 85); break;
+    case 1: settings.pumpStartTemp = constrain(val, 30, 65); break;
+    case 2: settings.alarmHysteresis = constrain(val, 2, 20); break;
+    case 3: settings.boilerEnabled = (val != 0); break;
+    default: return;
+  }
+  saveBoilerSettings();
+  sendTelemetryToTuya();
+}
+
+// Возвращает 1 вверх, 2 вниз, 3 ввод, 4 выход (нажатие; для вверх/вниз ещё автоповтор), 0 = нет событий
+static int uiPollButtons(unsigned long now) {
+  for (uint8_t i = 0; i < 4; i++) {
+    bool raw = (digitalRead(UI_PINS[i]) != LOW);   // true = отпущена
+    if (raw != uiBtnRaw[i]) { uiBtnRaw[i] = raw; uiBtnChg[i] = now; }
+    if (now - uiBtnChg[i] >= 30UL && uiBtnState[i] != uiBtnRaw[i]) {
+      uiBtnState[i] = uiBtnRaw[i];
+      if (!uiBtnState[i]) { uiBtnPress[i] = now; uiBtnRep[i] = now; return i + 1; }
+    }
+    if (i < 2 && !uiBtnState[i] && now - uiBtnPress[i] >= 600UL && now - uiBtnRep[i] >= 120UL) {
+      uiBtnRep[i] = now;
+      return i + 1;
+    }
+  }
+  return 0;
+}
+
+static void uiHandle(int ev) {
+  if (uiMode == 0) {
+    if (ev == 1 || ev == 2) uiPage ^= 1;
+    else if (ev == 3) { uiMode = 1; uiItem = 0; }
+    else if (ev == 4) uiPage = 0;
+  } else if (uiMode == 1) {
+    if (ev == 1) uiItem = (uint8_t)((uiItem + UI_ITEM_COUNT - 1) % UI_ITEM_COUNT);
+    else if (ev == 2) uiItem = (uint8_t)((uiItem + 1) % UI_ITEM_COUNT);
+    else if (ev == 3) { if (uiItem < 4) { uiEditVal = uiItemValue(uiItem); uiMode = 2; } }
+    else if (ev == 4) uiMode = 0;
+  } else {
+    int lo, hi;
+    uiItemRange(uiItem, &lo, &hi);
+    if (ev == 1) uiEditVal = (uiEditVal < hi) ? uiEditVal + 1 : hi;
+    else if (ev == 2) uiEditVal = (uiEditVal > lo) ? uiEditVal - 1 : lo;
+    else if (ev == 3) { uiItemCommit(uiItem, uiEditVal); uiMode = 1; }
+    else if (ev == 4) uiMode = 1;
+  }
+}
+
+static void uiFmtTemp(char* out, size_t n, float t, bool ok) {
+  if (ok) snprintf(out, n, "%5.1f", t);
+  else snprintf(out, n, " --.-");
+}
+
+static void uiValueText(char* out, size_t n, uint8_t it, int val) {
+  if (it == 3) snprintf(out, n, "%s", val ? "ВКЛ" : "ВЫКЛ");
+  else snprintf(out, n, "%d C", val);
+}
+
+static void uiRender() {
+  char a[64], b[64], t1[16];
+  if (uiMode == 0) {
+    if (alarmActive) {
+      uiFmtTemp(t1, sizeof(t1), tempSupply, supplySensorOk);
+      snprintf(a, sizeof(a), "АВАРИЯ! %s C", t1);
+      const char* why = "АВАРИЯ";
+      if (testAlarmForced) why = "ТЕСТ АВАРИИ";
+      else if (overheatLatched) why = "ПЕРЕГРЕВ";
+      else if (sensFault[SENS_SUPPLY]) why = "ДАТЧИК ПОДАЧИ";
+      else if (sensFault[SENS_RETURN]) why = "ДАТЧИК ОБРАТКИ";
+      else if (sensFault[SENS_FLUE]) why = "ДАТЧИК ДЫМА";
+      else if (zcFault) why = "НЕТ ZERO-CROSS";
+      snprintf(b, sizeof(b), "%s", why);
+    } else if (uiPage == 0) {
+      uiFmtTemp(t1, sizeof(t1), tempSupply, supplySensorOk);
+      snprintf(a, sizeof(a), "ПОДАЧА %s C", t1);
+      snprintf(b, sizeof(b), "ЦЕЛЬ%2d ВЕНТ%3d%%", settings.targetTemp, currentFanPower);
+    } else {
+      uiFmtTemp(t1, sizeof(t1), tempReturn, returnSensorOk);
+      snprintf(a, sizeof(a), "ОБРАТКА%s C", t1);
+      if (flueSensorOk) snprintf(b, sizeof(b), "ДЫМ %3.0f C НАСОС%c", tempFlue, pumpState ? '+' : '-');
+      else snprintf(b, sizeof(b), "ДЫМ --- C НАСОС%c", pumpState ? '+' : '-');
+    }
+    lcdSetLine(0, a);
+    lcdSetLine(1, b);
+  } else {
+    char v[32];
+    snprintf(a, sizeof(a), "%d %s", (int)uiItem + 1, UI_NAMES[uiItem]);
+    lcdSetLine(0, a);
+    if (uiMode == 1) {
+      if (uiItem == 4) {
+        snprintf(b, sizeof(b), "%s", tuyaConnected ? "ПОДКЛЮЧЕНО" : "НЕТ СВЯЗИ");
+        lcdSetLine(1, b);
+      } else {
+        uiValueText(v, sizeof(v), uiItem, uiItemValue(uiItem));
+        lcdSetLine(1, v);
+        lcdPutUtf8(1, 9, "[ENTER]");
+      }
+    } else {
+      uiValueText(v, sizeof(v), uiItem, uiEditVal);
+      snprintf(b, sizeof(b), "< %s >", v);
+      lcdSetLine(1, b);
+      lcdPutUtf8(1, 10, "OK/ESC");
+    }
+  }
+  lcdCommit();
+}
+
+static void uiInit() {
+  for (uint8_t i = 0; i < 4; i++) pinMode(UI_PINS[i], INPUT_PULLUP);
+  lcdInit();
+  if (lcdReady) {
+    lcdSetLine(0, "КОТЕЛ");
+    lcdSetLine(1, "ЗАПУСК...");
+    lcdCommit();
+  }
+  uiLastActMs = millis();
+}
+
+static void uiService() {
+  if (!lcdReady) return;
+  unsigned long now = millis();
+  int ev = uiPollButtons(now);
+  if (ev) {
+    uiLastActMs = now;
+    uiHandle(ev);
+    uiRender();
+    uiLastDrawMs = now;
+  } else if (now - uiLastDrawMs >= 500UL) {
+    uiLastDrawMs = now;
+    uiRender();
+  }
+  if (uiMode != 0 && now - uiLastActMs > UI_IDLE_HOME_MS) {
+    uiMode = 0;
+    uiRender();
+  }
+  lcdTick();
+}
+
+void lcdPrintInfo() {
+  char b[96];
+  if (lcdReady) snprintf(b, sizeof(b), "[COM] LCD: I2C 0x%02X, режим меню=%d\n", (unsigned)lcdAddr, (int)uiMode);
+  else snprintf(b, sizeof(b), "[COM] LCD: не найден (SDA=GPIO%d, SCL=GPIO%d)\n", (int)LCD_SDA_PIN, (int)LCD_SCL_PIN);
+  Serial.print(b);
+}
+
+// ==========================================
 // 11. ЗАПУСК И ОСНОВНОЙ ЦИКЛ
 // ==========================================
 void setup() {
@@ -1216,6 +1636,7 @@ void setup() {
 
   printDebugHelp();
   loadBoilerSettings();
+  uiInit();
 
   owReleaseHigh(ONE_WIRE_BUS);
   initDs18b20Sensors();
@@ -1238,6 +1659,7 @@ void loop() {
   pollFlueSensor();
   serviceSensorFaults();
   buttonCheck();
+  uiService();
   serviceSettingsSave();
 
   // Сообщить о неисправностях в Tuya сразу при изменении
